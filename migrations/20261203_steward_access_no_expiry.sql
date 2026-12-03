@@ -70,12 +70,14 @@ commit;
 -- 4. Who can get in. Add a row per steward; remove one to revoke access.
 insert into public.stewards (email, name, role) values
   ('tyson@gardenerandson.com',       'Tyson',       'admin'),
+  ('natasha@gardenerandson.com',     'Natasha',     'admin'),
   ('hello@gardenerandson.com',       'Studio',      'steward'),
   ('michele@gardenerandson.com',     'Michele',     'steward'),
   ('montalbert@gardenerandson.com',  'Mont Albert', 'steward')
 on conflict (email) do nothing;
 
--- Note: both new addresses go in as 'steward'. tyson@ stays the only admin.
+-- Tyson and Natasha are admins; the rest are stewards. Applied to the live
+-- database on 3 Dec 2026, so this file is a record, not pending work.
 -- To promote one:
 --   update public.stewards set role = 'admin' where email = 'hello@gardenerandson.com';
 -- To revoke access later, delete the row; it takes effect on their next request
