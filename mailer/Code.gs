@@ -2,6 +2,12 @@
 const COUNTER_URL = 'https://tinyforests.github.io/gs-counter/';
 const SUPABASE_URL = 'https://etusezzqkjvbyackadag.supabase.co';
 const PUBLIC_API_KEY = 'sb_publishable_l39cEER1HlCOOZ_rBXS9HQ_EElvijk5';
+/** Sign-in links must come from the studio address, not the account that
+ *  happens to own this script. MailApp cannot set a sender, so delivery goes
+ *  through GmailApp with an explicit from — which requires SENDER to be a
+ *  verified "Send mail as" alias on this Google account. If it is not, Gmail
+ *  silently falls back to the account address and links keep landing in spam. */
+const SENDER = 'hello@gardenerandson.com';
 
 /** Run once yourself, approve Google permissions, and retain the execution log. */
 function setupMailer() {
@@ -63,7 +69,10 @@ function deliverCounterMail() {
       let sent = !!props.getProperty(marker);
       if (!sent) {
         try {
-          MailApp.sendEmail(counterMessage_(job));
+          const message = counterMessage_(job);
+          GmailApp.sendEmail(message.to, message.subject, message.body, {
+            name: message.name, htmlBody: message.htmlBody, from: SENDER,
+          });
           sent = true;
           props.setProperty(marker, String(Date.now()));
         } catch (e) {
