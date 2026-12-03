@@ -150,3 +150,27 @@ and cannot be attributed after the fact.
 
 Shared logins defeat this. `hello@` and `montalbert@` exist for the studio
 devices, but a sale recorded under either tells you the till, not the person.
+
+## The day strip
+
+Under the sale flow's first step sit the three things a steward does on a quiet
+day: count who came in, note what was asked for, sign someone up to the
+newsletter. It lives there rather than behind a nav tab so it is one tap from
+opening the app, and below the name field so a sale is never slowed down.
+
+`visits` holds one row per tap, not a running total. Two iPads incrementing a
+shared count would be last-writer-wins and would lose taps; rows cannot
+collide. Undo deletes the newest row for that studio and day.
+
+`notes` carry a `kind` of `note` or `request` and a `done` flag. Open requests
+surface as a count on the front page button so a follow-up is not forgotten.
+
+Newsletter sign-ups set `newsletter`, `newsletter_at` and `source` on the
+`customers` row rather than living in a list of their own, so somebody who
+buys and subscribes is one person, not two. An existing customer is flagged
+rather than duplicated, matched on email first and then on name.
+`newsletter_at` is the consent timestamp.
+
+The name step is deliberately NOT in `safeRender`'s typing guard: it restores
+its value and focus on every render, and the day strip has to repaint when the
+other device records something.

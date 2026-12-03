@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const {JSDOM}=require('jsdom');const fs=require('fs');const path=require('path').join(__dirname,'..')+'/';
 // --- fake supabase-js: tables as arrays of rows, chainable query builder ---
-const T={stewards:[{email:'michele@gardenerandson.com',name:'Michele',role:'steward'}],items:[],sales:[],movements:[],
+const T={stewards:[{email:'michele@gardenerandson.com',name:'Michele',role:'steward'}],items:[],sales:[],movements:[],visits:[],notes:[],
   // as migrate-notion.sql would leave them
   customers:[
     {id:'c1',name:'Kim & Daryl Example',email:'kim@example.com',phone:'0400 000 001',note:'[Notion purchase links]\nVintage planter — price not recorded\n[/Notion purchase links]',from_notion:true,shop_known:false,since:'2025-11-05'},
@@ -15,6 +15,7 @@ function from(table){
     select(){q._op='select';return q;}, order(){return q;}, limit(){return q;},
     eq(c,v){q._f.push(r=>String(r[c])===String(v));return q;},
     insert(row){q._op='insert';q._payload=row;return q;},
+    delete(){q._op='delete';return q;},
     update(patch){q._op='update';q._payload=patch;return q;},
     maybeSingle(){return q._run().then(res=>({data:(res.data||[])[0]||null,error:res.error}));},
     _run(){
@@ -30,6 +31,13 @@ function from(table){
         }
         listeners.forEach(l=>l(table));
         return Promise.resolve({data:rows,error:null});
+      }
+      if(q._op==='delete'){
+        if(!q._f.length) return Promise.resolve({data:null,error:{message:'unfiltered delete refused by test harness'}});
+        const keep=T[table].filter(r=>!q._f.every(f=>f(r)));
+        const removed=T[table].length-keep.length; T[table].length=0; T[table].push(...keep);
+        listeners.forEach(l=>l(table));
+        return Promise.resolve({data:{removed},error:null});
       }
       if(q._op==='update'){
         const rows=match();
@@ -156,6 +164,7 @@ const S_email=doc=>{const i=doc.getElementById('email');return i?(i.value||'(bla
   console.log('14 email written back onto the sale:', daryl && daryl.email, '| receipt opened:', (W.__mailto||'').includes('daryl'));
   d.querySelector('[data-view="log"]').click(); await wait(60);
   console.log('15 live sale offers a resend:', !!d.querySelector('[data-receipt]'));
+
   console.log('15a sale attributed to:', T.sales.map(x=>x.steward_email));
   const rec=[...d.querySelectorAll('.sale .t')].map(e=>e.textContent).filter(t=>/Recorded by/.test(t));
   console.log('15b shown in the sales book:', rec[0] || 'MISSING');
@@ -179,4 +188,50 @@ const S_email=doc=>{const i=doc.getElementById('email');return i?(i.value||'(bla
   d.querySelector('[data-s="mont-albert"]').click(); await wait(40);
   assert.ok([...d.querySelectorAll('.banner')].some(b=>/Assigned to Mont Albert/.test(b.textContent)));
   console.log('19 history follows the assigned studio filter');
+  // --- front page: visitor counter, notes, newsletter ---
+  // the previous step left the sale mid-flow; walk back to the first step
+  d.querySelector('[data-view="sale"]').click(); await wait(60);
+  for (let i=0; i<4 && !d.getElementById('visitAdd'); i++) {
+    const b=d.getElementById('back'); if(!b) break; b.click(); await wait(50);
+  }
+  console.log('20 day strip on the front page:', !!d.getElementById('visitAdd'));
+  assert.ok(d.getElementById('visitAdd'));
+  d.getElementById('visitAdd').click(); await wait(120);
+  d.getElementById('visitAdd').click(); await wait(120);
+  d.getElementById('visitAdd').click(); await wait(120);
+  assert.equal(T.visits.length,3); assert.equal(d.querySelector('.daystrip .num').textContent,'3');
+  // every tap is stamped with the studio this device is set to and who tapped it
+  assert.ok(T.visits.every(v=>v.steward_email==='michele@gardenerandson.com' && v.day && v.studio));
+  assert.equal(new Set(T.visits.map(v=>v.studio)).size,1);
+  console.log('21 after three taps:', T.visits.length, '| shown:', d.querySelector('.daystrip .num').textContent);
+  d.getElementById('visitUndo').click(); await wait(150);
+  assert.equal(T.visits.length,2); assert.equal(d.querySelector('.daystrip .num').textContent,'2');
+  console.log('22 after undo:', T.visits.length, '| shown:', d.querySelector('.daystrip .num').textContent);
+
+  d.getElementById('goNote').click(); await wait(60);
+  const nb=d.getElementById('noteBody'); nb.value='Asked for a small Banksia, back Friday';
+  nb.dispatchEvent(new W.Event('input')); await wait(30);
+  d.querySelector('[data-kind="request"]').click(); await wait(60);
+  const nb2=d.getElementById('noteBody'); nb2.value='Asked for a small Banksia, back Friday'; nb2.dispatchEvent(new W.Event('input')); await wait(20);
+  d.getElementById('save').click(); await wait(200);
+  assert.equal(T.notes.length,1); assert.equal(T.notes[0].kind,'request'); assert.equal(T.notes[0].done,false);
+  assert.equal(T.notes[0].steward_email,'michele@gardenerandson.com');
+  console.log('23 note saved:', JSON.stringify(T.notes.map(n=>[n.kind,n.body,n.steward_email,n.done])));
+  d.getElementById('back').click(); await wait(60);
+  assert.match(d.getElementById('goNote').textContent,/\(1\)/);
+  console.log('24 open-request count on the button:', (d.getElementById('goNote')||{}).textContent);
+
+  d.getElementById('goNews').click(); await wait(60);
+  d.getElementById('nlName').value='Bev'; d.getElementById('nlName').dispatchEvent(new W.Event('input'));
+  const ne=d.getElementById('nlEmail'); ne.value='bev@example.com'; ne.dispatchEvent(new W.Event('input')); await wait(30);
+  d.getElementById('join').click(); await wait(250);
+  assert.ok(T.customers.some(c=>c.email==='bev@example.com' && c.newsletter && c.source==='counter' && c.newsletter_at));
+  console.log('25 newsletter:', JSON.stringify(T.customers.filter(c=>c.newsletter).map(c=>[c.name,c.email,c.source])));
+  // an existing customer should be flagged, not duplicated
+  const ne2=d.getElementById('nlEmail'); ne2.value='kim@example.com'; ne2.dispatchEvent(new W.Event('input')); await wait(30);
+  d.getElementById('join').click(); await wait(250);
+  assert.equal(T.customers.filter(c=>c.email==='kim@example.com' && c.newsletter).length,1);
+  assert.equal(T.customers.filter(c=>c.name==='kim@example.com').length,0);
+  console.log('26 existing customer flagged, not duplicated:', T.customers.length, 'rows;',
+    JSON.stringify(T.customers.filter(c=>c.newsletter).map(c=>c.name)));
 }catch(e){process.exitCode=1;console.error('TEST ERR',e.message,e.stack.split('\n')[1]);} })();

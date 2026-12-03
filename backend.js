@@ -30,8 +30,11 @@
     movements: { at:"at_ms", studio:"studio", by:"by_steward", type:"type", itemId:"item_id", name:"name", qty:"qty",
                  before:"before_qty", after:"after_qty", note:"note", changed:"changed", netUnits:"net_units", detail:"detail" },
     customers: { name:"name", email:"email", phone:"phone", note:"note", fromNotion:"from_notion",
-                 shopKnown:"shop_known", since:"since" },
+                 shopKnown:"shop_known", since:"since", newsletter:"newsletter",
+                 newsletterAt:"newsletter_at", source:"source" },
     daily_history: { day:"day", studio:"studio", total:"total", dayType:"day_type", source:"source" },
+    visits: { at:"at_ms", day:"day", studio:"studio", stewardEmail:"steward_email" },
+    notes:  { at:"at_ms", day:"day", studio:"studio", body:"body", kind:"kind", done:"done", stewardEmail:"steward_email" },
   };
   const NUMERIC = new Set(["price","total","qty","before","after","netUnits","lowAt","itemCount","changed","createdAt","at"]);
 
@@ -53,14 +56,16 @@
   }
 
   /* ---------- live collections ---------- */
-  const cache = { items: [], sales: [], movements: [], customers: [], daily_history: [] };
-  const subs = { items: [], sales: [], movements: [], customers: [], daily_history: [] };
+  const cache = { items: [], sales: [], movements: [], customers: [], daily_history: [], visits: [], notes: [] };
+  const subs  = { items: [], sales: [], movements: [], customers: [], daily_history: [], visits: [], notes: [] };
   const QUERY = {
     items:     q => q.order("sku", { ascending: true }),
     sales:     q => q.order("created_ms", { ascending: false }).limit(500),
     movements: q => q.order("at_ms", { ascending: false }).limit(100),
     customers: q => q.order("name", { ascending: true }).limit(1000),
     daily_history: q => q.order("day", { ascending: false }).limit(1000),
+    visits: q => q.order("at_ms", { ascending: false }).limit(2000),
+    notes:  q => q.order("at_ms", { ascending: false }).limit(300),
   };
   const snapshot = table => ({ docs: cache[table].map(d => ({ id: d.id, data: () => d })) });
 
@@ -109,6 +114,11 @@
       id,
       async set(doc){
         const { error } = await sb.from(table).insert(Object.assign({ [pk]: id }, toRow(table, doc)));
+        if (error) throw mkErr(error);
+        await refetch(table);
+      },
+      async remove(){
+        const { error } = await sb.from(table).delete().eq(pk, id);
         if (error) throw mkErr(error);
         await refetch(table);
       },

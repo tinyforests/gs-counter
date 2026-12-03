@@ -160,6 +160,9 @@ details.custom summary::before{content:"+ ";}
 #gsGate .brand{font-family:var(--display);font-size:24px;margin-bottom:36px}
 #gsGate .brand em{font-style:italic;font-weight:300;color:var(--accent)}
 #gsGate h1{font-size:clamp(34px,8vw,46px)}
+.daystrip{margin-top:34px;padding-top:20px;border-top:2px solid var(--ink)}
+.daystrip .num{font-family:var(--mono);font-size:30px;font-weight:500}
+.daystrip .lbl{font-size:14px;color:var(--ink-soft)}
 .toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:12px 18px;font-size:15px;z-index:9;max-width:90vw}
 .hidden{display:none !important}
 h2{font-family:var(--display);font-weight:400;font-size:30px;letter-spacing:-.04em;margin:26px 0 6px}
@@ -218,7 +221,8 @@ window.addEventListener("error", e => {
     downloads: null,
     view: "sale", step: 0,
     studio: loadLocal("gs-studio"),
-    items: [], sales: [], moves: [], customers: [], history: [],
+    items: [], sales: [], moves: [], customers: [], history: [], visits: [], notes: [],
+    noteDraft: "", noteKind: "note", signup: { name: "", email: "" }, busy: false,
     draft: freshDraft(),
     logFilter: "today", stockMode: null, counts: {}, scan: "",
     saving: false,
@@ -257,6 +261,173 @@ window.addEventListener("error", e => {
   // who this iPad is signed in as, shown in the header
   function stewardLabel(){
     return S.stewardName || shortSteward(S.stewardEmail) || "signed in";
+  }
+
+  // The quiet-day work: who came in, what they asked for, who wants the
+  // newsletter. Sits under the sale flow's first step so it is one tap from
+  // opening the app, without slowing a sale down.
+  function dayStrip(){
+    const n = todayVisits().length;
+    const sold = S.sales.filter(x => !x.voided && x.studio === S.studio && dayKey(x.createdAt) === dayKey(Date.now())).length;
+    const open = openRequests().length;
+    return `
+      <div class="daystrip">
+        <div class="row split">
+          <div><b class="num">${n}</b> <span class="lbl">through the door today</span>${sold ? `<span class="lbl"> · ${sold} bought</span>` : ""}</div>
+          <div class="row" style="gap:6px">
+            ${n ? `<button class="qtybtn" id="visitUndo" aria-label="Undo the last visitor">−</button>` : ""}
+            <button class="btn" id="visitAdd" style="min-height:48px;padding:0 24px">+1</button>
+          </div>
+        </div>
+        <div class="row" style="gap:8px;margin-top:12px">
+          <button class="btn ghost" id="goNote" style="flex:1;min-height:48px">Add a note${open ? ` (${open})` : ""}</button>
+          <button class="btn ghost" id="goNews" style="flex:1;min-height:48px">Newsletter</button>
+        </div>
+      </div>`;
+  }
+
+  function wireDayStrip(){
+    const add  = document.getElementById("visitAdd");  if (add)  add.onclick  = countVisitor;
+    const undo = document.getElementById("visitUndo"); if (undo) undo.onclick = undoVisitor;
+    const note = document.getElementById("goNote");    if (note) note.onclick = () => { S.view = "note"; render(); };
+    const news = document.getElementById("goNews");    if (news) news.onclick = () => { S.view = "newsletter"; render(); };
+  }
+
+  /* ---------- the day: visitors, notes, newsletter ---------- */
+  const todayVisits = () => S.visits.filter(v => v.studio === S.studio && v.day === dayKey(Date.now()));
+  const openRequests = () => S.notes.filter(n => n.kind === "request" && !n.done);
+  const todayNotes = () => S.notes.filter(n => n.day === dayKey(Date.now()));
+
+  async function countVisitor(){
+    if (!S.db || S.busy) return;
+    S.busy = true;
+    const now = Date.now();
+    try {
+      await S.db.collection("visits").add({
+        at: now, day: dayKey(now), studio: S.studio, stewardEmail: S.stewardEmail || null,
+      });
+    } catch(e){ toast("Couldn't count that one."); }
+    S.busy = false; render();
+  }
+
+  async function undoVisitor(){
+    const mine = todayVisits().sort((a,b) => b.at - a.at)[0];
+    if (!mine) return;
+    try { await S.db.doc("visits/" + mine.id).remove(); }
+    catch(e){ toast("Couldn't undo that."); }
+    render();
+  }
+
+  function renderNote(){
+    const today = todayNotes();
+    const open = openRequests();
+    $app.innerHTML = `
+      <h2>Notes</h2>
+      <p class="lede">Anything worth remembering — what someone asked for, what sold out, who to call back.</p>
+      <label class="field"><span>What happened?</span>
+        <input class="big" id="noteBody" value="${esc(S.noteDraft)}" placeholder="e.g. Asked for a small Banksia, will come back Friday"></label>
+      <div class="pay" style="grid-template-columns:1fr 1fr">
+        <button data-kind="note" aria-pressed="${S.noteKind==="note"}">Note<small>Just worth knowing</small></button>
+        <button data-kind="request" aria-pressed="${S.noteKind==="request"}">Request<small>Needs following up</small></button>
+      </div>
+      <div class="actions">
+        <button class="btn ghost" id="back">Back</button>
+        <button class="btn" id="save" ${S.noteDraft.trim()?"":"disabled"}>Save</button>
+      </div>
+      ${open.length ? `<h2>Open requests</h2>${open.map(noteRow).join("")}` : ""}
+      <h2>Today</h2>
+      ${today.length ? today.map(noteRow).join("") : `<div class="empty">Nothing noted yet today.</div>`}`;
+
+    const $b = document.getElementById("noteBody");
+    $b.oninput = () => { S.noteDraft = $b.value; document.getElementById("save").disabled = !$b.value.trim(); };
+    $b.onkeydown = e => { if (e.key === "Enter" && $b.value.trim()) saveNote(); };
+    $app.querySelectorAll("[data-kind]").forEach(x => x.onclick = () => { S.noteKind = x.dataset.kind; render(); });
+    document.getElementById("back").onclick = () => { S.view = "sale"; render(); };
+    document.getElementById("save").onclick = saveNote;
+    $app.querySelectorAll("[data-done]").forEach(x => x.onclick = async () => {
+      const n = S.notes.find(y => y.id === x.dataset.done); if (!n) return;
+      try { await S.db.doc("notes/" + n.id).update({ done: !n.done }); } catch(e){ toast("Couldn't update that."); }
+    });
+    setTimeout(() => $b.focus(), 30);
+  }
+
+  function noteRow(n){
+    const when = new Date(n.at).toLocaleString("en-AU", { day:"numeric", month:"short", hour:"numeric", minute:"2-digit" });
+    return `<div class="sale ${n.done?"voided":""}">
+      <div class="row split"><span>${n.kind === "request" ? `<span class="tag">Request</span> ` : ""}${esc(n.body)}</span></div>
+      <div class="t">${esc(when)}${n.stewardEmail ? " · " + esc(shortSteward(n.stewardEmail)) : ""}</div>
+      <button class="void" style="color:var(--ink-soft)" data-done="${esc(n.id)}">${n.done ? "Reopen" : "Mark done"}</button>
+    </div>`;
+  }
+
+  async function saveNote(){
+    const body = S.noteDraft.trim();
+    if (!body || !S.db || S.busy) return;
+    S.busy = true;
+    const now = Date.now();
+    try {
+      await S.db.collection("notes").add({
+        at: now, day: dayKey(now), studio: S.studio, body, kind: S.noteKind,
+        done: false, stewardEmail: S.stewardEmail || null,
+      });
+      S.noteDraft = ""; S.noteKind = "note"; toast("Noted.");
+    } catch(e){ toast("Couldn't save that note."); }
+    S.busy = false; render();
+  }
+
+  function renderNewsletter(){
+    const g = S.signup;
+    const recent = S.customers.filter(c => c.newsletter).sort((a,b) => String(b.newsletterAt||"").localeCompare(String(a.newsletterAt||""))).slice(0,5);
+    $app.innerHTML = `
+      <h2>Newsletter</h2>
+      <p class="lede">Seasonal planting notes, workshops and what's new in the nursery. Ask before adding anyone — they need to agree to it.</p>
+      <label class="field"><span>Name</span>
+        <input class="big" id="nlName" value="${esc(g.name)}" placeholder="First and last name"></label>
+      <label class="field"><span>Email</span>
+        <input class="big" id="nlEmail" type="email" inputmode="email" autocapitalize="off" autocorrect="off" value="${esc(g.email)}" placeholder="name@example.com"></label>
+      <div class="actions">
+        <button class="btn ghost" id="back">Back</button>
+        <button class="btn" id="join" ${g.email.trim()?"":"disabled"}>Add to the newsletter</button>
+      </div>
+      <p class="note">${S.customers.filter(c => c.newsletter).length} people on the list.</p>
+      ${recent.length ? `<h2>Just added</h2>${recent.map(c => `<div class="sale"><div class="row split"><span><b>${esc(c.name||"—")}</b></span><span class="t">${esc(c.email||"")}</span></div></div>`).join("")}` : ""}`;
+    const $n = document.getElementById("nlName"), $e = document.getElementById("nlEmail");
+    $n.oninput = () => S.signup.name = $n.value;
+    $e.oninput = () => { S.signup.email = $e.value; document.getElementById("join").disabled = !$e.value.trim(); };
+    document.getElementById("back").onclick = () => { S.view = "sale"; render(); };
+    document.getElementById("join").onclick = joinNewsletter;
+    setTimeout(() => $n.focus(), 30);
+  }
+
+  async function joinNewsletter(){
+    const email = S.signup.email.trim().toLowerCase();
+    const name = S.signup.name.trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { toast("That email doesn't look right."); return; }
+    if (!S.db || S.busy) return;
+    S.busy = true;
+    const existing = S.customers.find(c => (c.email||"").toLowerCase() === email)
+                  || (name && S.customers.find(c => (c.name||"").trim().toLowerCase() === name.toLowerCase()));
+    try {
+      if (existing) {
+        if (existing.newsletter) { toast(`${existing.name || email} is already on the list.`); }
+        else {
+          await S.db.doc("customers/" + existing.id).update({
+            newsletter: true, newsletterAt: new Date().toISOString(),
+            email: existing.email || email, source: existing.source || "counter",
+          });
+          toast(`${existing.name || email} added.`);
+        }
+      } else {
+        await S.db.collection("customers").add({
+          name: name || email, email, newsletter: true,
+          newsletterAt: new Date().toISOString(), source: "counter",
+          fromNotion: false, shopKnown: false, since: dayKey(Date.now()),
+        });
+        toast("Added to the newsletter.");
+      }
+      S.signup = { name: "", email: "" };
+    } catch(e){ toast("Couldn't add them. Try again."); }
+    S.busy = false; render();
   }
 
   /* ---------- stock helpers ---------- */
@@ -307,6 +478,12 @@ window.addEventListener("error", e => {
         .sort((a,b) => (a.name||"").localeCompare(b.name||""));
       S.dbReady = true; safeRender();
     }, err => { console.warn(err); });
+    db.collection("visits").onSnapshot(snap => {
+      S.visits = snap.docs.map(d => ({ id: d.id, ...d.data() })); safeRender();
+    }, err => { console.warn(err); });
+    db.collection("notes").onSnapshot(snap => {
+      S.notes = snap.docs.map(d => ({ id: d.id, ...d.data() })); safeRender();
+    }, err => { console.warn(err); });
     db.collection("customers").onSnapshot(snap => {
       S.customers = snap.docs.map(d => ({ id: d.id, ...d.data() }));
       safeRender();
@@ -327,8 +504,9 @@ window.addEventListener("error", e => {
 
   // live data never wipes what a steward is typing
   function safeRender(){
-    const typing = (S.studio && S.view === "sale" && (S.step === 0 || S.step === 1 || S.step === 3))
-      || (S.view === "stock" && S.stockMode === "count");
+    const typing = (S.studio && S.view === "sale" && (S.step === 1 || S.step === 3))
+      || (S.view === "stock" && S.stockMode === "count")
+      || S.view === "note" || S.view === "newsletter";
     if (typing) renderChrome(); else render();
   }
 
@@ -362,6 +540,8 @@ window.addEventListener("error", e => {
     if (!S.studio) return renderStudioPick();
     if (S.view === "log") return renderLog();
     if (S.view === "stock") return renderStock();
+    if (S.view === "note") return renderNote();
+    if (S.view === "newsletter") return renderNewsletter();
     if (S.view === "settings") return renderSettings();
     return renderSale();
   }
@@ -426,7 +606,8 @@ window.addEventListener("error", e => {
       <div class="suggest" id="suggest"></div>
       <div class="actions">
         <button class="btn wide" id="next" ${d.name.trim()?"":"disabled"}>Next</button>
-      </div>`;
+      </div>
+      ${dayStrip()}`;
     const $n = document.getElementById("name"), $next = document.getElementById("next"), $sg = document.getElementById("suggest");
     const drawSuggest = () => {
       const known = knownCustomers();
@@ -452,6 +633,7 @@ window.addEventListener("error", e => {
     $n.oninput = () => { S.draft.name = $n.value; $next.disabled = !$n.value.trim(); drawSuggest(); };
     $n.onkeydown = e => { if (e.key === "Enter" && $n.value.trim()) { S.step = 1; render(); } };
     $next.onclick = () => { S.step = 1; render(); };
+    wireDayStrip();
     drawSuggest();
     setTimeout(() => $n.focus(), 30);
   }

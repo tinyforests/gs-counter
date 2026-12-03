@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const {JSDOM}=require('jsdom');const fs=require('fs');const path=require('path').join(__dirname,'..')+'/';
 // --- fake supabase-js: tables as arrays of rows, chainable query builder ---
-const T={stewards:[{email:'hello@lundbech.me',name:'Tyson',role:'admin'}],items:[],sales:[],movements:[],
+const T={stewards:[{email:'hello@lundbech.me',name:'Tyson',role:'admin'}],items:[],sales:[],movements:[],visits:[],notes:[],
   // as migrate-notion.sql would leave them
   customers:undefined, daily_history:undefined};
 const listeners=[];
@@ -10,6 +10,7 @@ function from(table){
     select(){q._op='select';return q;}, order(){return q;}, limit(){return q;},
     eq(c,v){q._f.push(r=>String(r[c])===String(v));return q;},
     insert(row){q._op='insert';q._payload=row;return q;},
+    delete(){q._op='delete';return q;},
     update(patch){q._op='update';q._payload=patch;return q;},
     maybeSingle(){return q._run().then(res=>({data:(res.data||[])[0]||null,error:res.error}));},
     _run(){
@@ -25,6 +26,13 @@ function from(table){
         }
         listeners.forEach(l=>l(table));
         return Promise.resolve({data:rows,error:null});
+      }
+      if(q._op==='delete'){
+        if(!q._f.length) return Promise.resolve({data:null,error:{message:'unfiltered delete refused by test harness'}});
+        const keep=T[table].filter(r=>!q._f.every(f=>f(r)));
+        const removed=T[table].length-keep.length; T[table].length=0; T[table].push(...keep);
+        listeners.forEach(l=>l(table));
+        return Promise.resolve({data:{removed},error:null});
       }
       if(q._op==='update'){
         const rows=match();
