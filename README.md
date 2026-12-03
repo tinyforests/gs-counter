@@ -4,7 +4,8 @@
 
 Studio sales and stock for Gardener & Son.
 
-- Live dogfood site: https://tinyforests.github.io/gs-counter/
+- Canonical site: https://counter.gardenerandson.com/ (domain setup pending)
+- Existing GitHub Pages address: https://tinyforests.github.io/gs-counter/
 - Public source: https://github.com/tinyforests/gs-counter
 - Local checkout: `/Users/tyson/Projects/gs-counter`
 - Supabase project: `etusezzqkjvbyackadag` (Sydney)
@@ -30,6 +31,8 @@ git push
 
 No framework or build step is needed. `config.js` contains a public publishable key, not a service-role credential. Outside the temporary launch window, database row-level security restricts access to allowlisted stewards. GitHub Pages itself is publicly reachable.
 
+Custom-domain setup is pending: configure `counter.gardenerandson.com` in GitHub Pages, add the DNS CNAME `counter` → `tinyforests.github.io`, and enable HTTPS once its certificate is ready. Supabase Auth must allow `https://counter.gardenerandson.com/` as a redirect URL. The live Apps Script mailer must also use that address; pushing this repository does not update the worker. See [mailer/README.md](mailer/README.md).
+
 ## Sign-in emails
 
 A private Supabase outbox feeds a Google Apps Script worker every minute. See [mailer/README.md](mailer/README.md). Allow a minute or two for delivery. MailApp acceptance is not confirmation of inbox delivery; the previous inbox-delivery issue still needs Workspace delivery-log investigation.
@@ -54,7 +57,7 @@ The jsdom exercises print observed behavior and assert key receipt and sign-in o
 - Allowlisted stewards can read customer contact details. The admin label does not implement separate database permissions.
 - Signing in has been verified through a sent-email copy; arrival in the requested inbox still needs tracing.
 
-Read [ARCHITECTURE.md](ARCHITECTURE.md) before changing the data mapping or stock behavior. The custom domain `counter.gardenerandson.com` is not configured.
+Read [ARCHITECTURE.md](ARCHITECTURE.md) before changing the data mapping or stock behavior.
 
 ## October 19 update
 
