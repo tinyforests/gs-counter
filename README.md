@@ -1,6 +1,6 @@
 # G&S Counter
 
-**Launch window:** public read/write access without sign-in until 00:00 Wednesday 21 October 2026, Melbourne time. It expires automatically at both the database and page.
+**Access:** steward sign-in, no expiry. Stewards sign in once per iPad with a magic link and stay signed in; only emails in the `stewards` table can read or write anything. The old time-bounded soft-launch policies were removed on 3 December 2026 — they had been extended five times and kept taking the counter down silently when they lapsed. Nothing expires now.
 
 Studio sales and stock for Gardener & Son.
 
