@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const {JSDOM}=require('jsdom');const fs=require('fs');const path=require('path').join(__dirname,'..')+'/';
 // --- fake supabase-js: tables as arrays of rows, chainable query builder ---
-const T={stewards:[{email:'hello@lundbech.me',name:'Tyson',role:'admin'}],items:[],sales:[],movements:[],
+const T={stewards:[{email:'michele@gardenerandson.com',name:'Michele',role:'steward'}],items:[],sales:[],movements:[],
   // as migrate-notion.sql would leave them
   customers:[
     {id:'c1',name:'Kim & Daryl Example',email:'kim@example.com',phone:'0400 000 001',note:'[Notion purchase links]\nVintage planter — price not recorded\n[/Notion purchase links]',from_notion:true,shop_known:false,since:'2025-11-05'},
@@ -47,7 +47,7 @@ function from(table){
 let authCb=null;
 const sbClient={from,
   channel(){const ch={on(ev,cfg,fn){listeners.push(t=>{if(t===cfg.table)fn();});return ch;},subscribe(){return ch;}};return ch;},
-  auth:{getSession:async()=>({data:{session:{user:{id:'u-1',email:'hello@lundbech.me'}}}}),
+  auth:{getSession:async()=>({data:{session:{user:{id:'u-1',email:'michele@gardenerandson.com'}}}}),
         onAuthStateChange:cb=>{authCb=cb;}, signInWithOtp:async()=>({error:null}), signOut:async()=>({error:null})}};
 
 const html=fs.readFileSync(path+'index.html','utf8')
@@ -55,7 +55,7 @@ const html=fs.readFileSync(path+'index.html','utf8')
   .replace('<script src="config.js"></script>','')
   .replace('<script src="backend.js"></script>','<script>'+fs.readFileSync(path+'backend.js','utf8')+'</script>');
 const dom=new JSDOM(html,{runScripts:'dangerously',pretendToBeVisual:true,url:'https://counter.gardenerandson.com/',beforeParse(w){
-  w.GS_CONFIG={SUPABASE_URL:'x',SUPABASE_ANON_KEY:'y',REQUIRE_SIGN_IN:false,STUDIOS:[{id:'mont-albert',name:'Mont Albert',addr:'2 Churchill Street'},{id:'hawthorn',name:'Hawthorn',addr:'140 Auburn Road'}]};
+  w.GS_CONFIG={SUPABASE_URL:'x',SUPABASE_ANON_KEY:'y',REQUIRE_SIGN_IN:true,STUDIOS:[{id:'mont-albert',name:'Mont Albert',addr:'2 Churchill Street'},{id:'hawthorn',name:'Hawthorn',addr:'140 Auburn Road'}]};
   w.supabase={createClient:()=>sbClient};
   w.crypto={randomUUID:()=>'id-'+Math.random().toString(36).slice(2,10)};
   w.onerror=(m,s,l,c,e)=>{process.exitCode=1;console.error('ONERROR',m);};
@@ -156,6 +156,9 @@ const S_email=doc=>{const i=doc.getElementById('email');return i?(i.value||'(bla
   console.log('14 email written back onto the sale:', daryl && daryl.email, '| receipt opened:', (W.__mailto||'').includes('daryl'));
   d.querySelector('[data-view="log"]').click(); await wait(60);
   console.log('15 live sale offers a resend:', !!d.querySelector('[data-receipt]'));
+  console.log('15a sale attributed to:', T.sales.map(x=>x.steward_email));
+  const rec=[...d.querySelectorAll('.sale .t')].map(e=>e.textContent).filter(t=>/Recorded by/.test(t));
+  console.log('15b shown in the sales book:', rec[0] || 'MISSING');
   // the Notion history shows beside the sales book, and new faces join the list
   const banner=[...d.querySelectorAll('.banner')].find(b=>/Before the counter/.test(b.textContent));
   assert.ok(banner); assert.match(banner.textContent,/\$93 over 2 logged days/); assert.match(banner.textContent,/Assigned to Mont Albert/);

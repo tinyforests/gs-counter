@@ -214,6 +214,7 @@ window.addEventListener("error", e => {
 
   const S = {
     db: null, dbReady: false, dbFailed: false, canWrite: true, uid: null,
+    stewardEmail: "", stewardName: "",
     downloads: null,
     view: "sale", step: 0,
     studio: loadLocal("gs-studio"),
@@ -243,6 +244,20 @@ window.addEventListener("error", e => {
     return String(n).padStart(3, "0");
   }
   const bySku = code => { const c = cleanSku(code); return c ? S.items.find(i => parseInt(i.sku,10) === parseInt(c,10)) : null; };
+
+  // "michele@gardenerandson.com" -> "Michele". Falls back to the address when
+  // it is not one of ours, so an unexpected sender is visible rather than hidden.
+  function shortSteward(email){
+    const e = String(email || "").trim();
+    if (!e) return "";
+    const local = e.split("@")[0];
+    if (!/@gardenerandson\.com$/i.test(e)) return e;
+    return local.charAt(0).toUpperCase() + local.slice(1);
+  }
+  // who this iPad is signed in as, shown in the header
+  function stewardLabel(){
+    return S.stewardName || shortSteward(S.stewardEmail) || "signed in";
+  }
 
   /* ---------- stock helpers ---------- */
   const onHand = (item, studio) => {
@@ -280,6 +295,7 @@ window.addEventListener("error", e => {
     S.downloads = downloads;
     if (user) {
       try { S.uid = await user.id(); } catch(e){}
+      try { const me = await user.me(); S.stewardEmail = (me && me.email) || ""; S.stewardName = (me && me.name) || ""; } catch(e){}
       try { const c = await user.can("data.write"); if (c === false) S.canWrite = false; } catch(e){}
     }
     if (!db) { S.dbFailed = true; render(); return; }
@@ -329,7 +345,7 @@ window.addEventListener("error", e => {
     if (S.studio) {
       const today = S.sales.filter(s => !s.voided && s.studio === S.studio && dayKey(s.createdAt) === dayKey(Date.now()));
       const low = lowItems().length;
-      $studioLine.innerHTML = `<span>${esc(studioName(S.studio))} · today ${money(today.reduce((a,s)=>a+s.total,0))} from ${today.length} sale${today.length===1?"":"s"}${low ? ` · ${low} item${low===1?"":"s"} low` : ""}</span><span><button id="changeStudio">Change studio</button>${window.GS_OPEN_MODE ? "" : ` · <button id="signOut">Sign out</button>`}</span>`;
+      $studioLine.innerHTML = `<span>${esc(studioName(S.studio))} · today ${money(today.reduce((a,s)=>a+s.total,0))} from ${today.length} sale${today.length===1?"":"s"}${low ? ` · ${low} item${low===1?"":"s"} low` : ""}</span><span><button id="changeStudio">Change studio</button>${window.GS_OPEN_MODE ? "" : ` · ${esc(stewardLabel())} <button id="signOut">Sign out</button>`}</span>`;
       document.getElementById("changeStudio").onclick = () => { S.studio = null; render(); };
       const $so = document.getElementById("signOut");
       if ($so) $so.onclick = () => { if (confirm("Sign out of the counter on this device?")) window.GS_SIGN_OUT(); };
@@ -617,7 +633,7 @@ window.addEventListener("error", e => {
       lines: d.lines.map(l => ({ itemId: l.itemId, name: l.name, price: l.price, qty: l.qty })),
       itemCount: d.lines.reduce((a,l)=>a+l.qty,0),
       total: Math.round(total(d.lines)*100)/100,
-      method: d.method, note: d.note.trim(), stewardId: S.uid || null, voided: false,
+      method: d.method, note: d.note.trim(), stewardId: S.uid || null, stewardEmail: S.stewardEmail || null, voided: false,
     };
     const ref = S.db.collection("sales").doc();
     let ok = false;
@@ -821,6 +837,7 @@ window.addEventListener("error", e => {
           <div class="row split"><span><b>${esc(s.customerName)}</b><span class="tag">${esc(methodLabel(s.method))}</span>${S.logStudio==="all"?`<span class="tag">${esc(studioName(s.studio))}</span>`:""}</span><span class="amt">${money(s.total)}</span></div>
           <div class="t">${new Date(s.createdAt).toLocaleString("en-AU",{weekday:"short",day:"numeric",month:"short",hour:"numeric",minute:"2-digit"})}${s.phone?" · "+esc(s.phone):""}${s.email?" · "+esc(s.email):""}</div>
           <div class="its">${(s.lines||[]).map(l => `${esc(l.name)}${l.qty>1?" ×"+l.qty:""}`).join(", ")}</div>
+          <div class="t">${s.stewardEmail ? "Recorded by " + esc(shortSteward(s.stewardEmail)) : "Recorded before sign-in"}</div>
           ${s.note ? `<div class="its" style="color:var(--ink)">“${esc(s.note)}”</div>` : ""}
           <div class="row" style="gap:14px">
             ${s.email && !s.voided ? `<button class="void" style="color:var(--ink-soft)" data-receipt="${esc(s.id)}">Email the receipt</button>` : ""}

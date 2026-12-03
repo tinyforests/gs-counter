@@ -26,7 +26,7 @@
   const MAPS = {
     items: { name:"name", price:"price", sku:"sku", lowAt:"low_at", archived:"archived", stock:"stock", createdAt:"created_ms" },
     sales: { createdAt:"created_ms", day:"day", studio:"studio", customerName:"customer_name", phone:"phone", email:"email",
-             lines:"lines", itemCount:"item_count", total:"total", method:"method", note:"note", stewardId:"steward_id", voided:"voided" },
+             lines:"lines", itemCount:"item_count", total:"total", method:"method", note:"note", stewardId:"steward_id", stewardEmail:"steward_email", voided:"voided" },
     movements: { at:"at_ms", studio:"studio", by:"by_steward", type:"type", itemId:"item_id", name:"name", qty:"qty",
                  before:"before_qty", after:"after_qty", note:"note", changed:"changed", netUnits:"net_units", detail:"detail" },
     customers: { name:"name", email:"email", phone:"phone", note:"note", fromNotion:"from_notion",

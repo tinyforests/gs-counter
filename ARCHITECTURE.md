@@ -134,3 +134,19 @@ The stub matters. The one real bug found during the port (stock updates sent wit
 **Change the receipt wording** — `receiptText()` in `index.html`. It's plain text at a fixed 42-column width; `row(left, right)` handles the alignment.
 
 **Push Notion the daily totals** — `sales` is queryable by `day`; sum `total` where `voided = false`. No code here does it yet.
+
+## Who recorded what
+
+Each sale stores `steward_id` (the auth uuid) and `steward_email`. The page
+shows the email, shortened to a first name for `@gardenerandson.com`
+addresses and left in full otherwise, so an unexpected sender is visible
+rather than quietly prettified. The header names whoever the device is
+signed in as, so nobody records a shift under someone else's login.
+
+Attribution only works while `REQUIRE_SIGN_IN` is true. Sales recorded in
+open mode carry no steward at all and the book says so plainly rather than
+guessing. The three sales from October and early November are in that state
+and cannot be attributed after the fact.
+
+Shared logins defeat this. `hello@` and `montalbert@` exist for the studio
+devices, but a sale recorded under either tells you the till, not the person.
