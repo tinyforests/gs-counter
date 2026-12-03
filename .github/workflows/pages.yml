@@ -33,6 +33,10 @@ jobs:
         run: |
           mkdir _site
           cp index.html backend.js config.js .nojekyll _site/
+          # CNAME must be inside the artifact: with an Actions-based Pages
+          # deploy, a CNAME in the repo root alone is never published, and the
+          # custom domain silently reverts on every deploy.
+          cp CNAME _site/
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

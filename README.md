@@ -4,7 +4,8 @@
 
 Studio sales and stock for Gardener & Son.
 
-- Live dogfood site: https://tinyforests.github.io/gs-counter/
+- Live site: https://counter.gardenerandson.com/ (DNS: CNAME `counter` -> `tinyforests.github.io`)
+- Also serves at https://tinyforests.github.io/gs-counter/, which redirects once the custom domain is live
 - Public source: https://github.com/tinyforests/gs-counter
 - Local checkout: `/Users/tyson/Projects/gs-counter`
 - Supabase project: `etusezzqkjvbyackadag` (Sydney)
@@ -114,3 +115,14 @@ item-level dates, quantities, payments or actual paid prices, so they are labell
 as linked items and kept out of sales totals and stock movements. Daily takings
 remain separate. Original evidence and the pre-import customer-note backup are
 in ignored `private-import/`; personal histories are never committed here.
+
+## Custom domain
+
+`CNAME` holds `counter.gardenerandson.com`, and `.github/workflows/pages.yml`
+copies it into `_site`. Both are needed: Pages here deploys from an Actions
+artifact, so a `CNAME` left only in the repo root is never published and the
+custom domain reverts on the next deploy. If the domain stops resolving, check
+that `cp CNAME _site/` is still in the workflow before touching DNS.
+
+The main site (`tinyforests/gardenerandson`) holds `www.gardenerandson.com` on
+the same GitHub account. One hostname per repo, so these don't collide.
