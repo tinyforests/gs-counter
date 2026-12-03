@@ -69,9 +69,17 @@ commit;
 
 -- 4. Who can get in. Add a row per steward; remove one to revoke access.
 insert into public.stewards (email, name, role) values
-  ('tyson@gardenerandson.com',       'Tyson',      'admin'),
+  ('tyson@gardenerandson.com',       'Tyson',       'admin'),
+  ('hello@gardenerandson.com',       'Studio',      'steward'),
+  ('michele@gardenerandson.com',     'Michele',     'steward'),
   ('montalbert@gardenerandson.com',  'Mont Albert', 'steward')
 on conflict (email) do nothing;
+
+-- Note: both new addresses go in as 'steward'. tyson@ stays the only admin.
+-- To promote one:
+--   update public.stewards set role = 'admin' where email = 'hello@gardenerandson.com';
+-- To revoke access later, delete the row; it takes effect on their next request
+-- (an existing session's token stays valid until it expires, about an hour).
 
 -- Check it worked: every policy below should name is_steward and no timestamp.
 -- select tablename, policyname, qual from pg_policies
