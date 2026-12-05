@@ -1,5 +1,8 @@
 /** G&S Counter — private Apps Script mail worker. No public web deployment. */
-const COUNTER_URL = 'https://tinyforests.github.io/gs-counter/';
+// The address sign-in links return to. It must match a redirect URL allowed in
+// Supabase Auth, and the live Apps Script project has its own copy of this
+// file — changing it here does nothing until it is pasted in there.
+const COUNTER_URL = 'https://counter.gardenerandson.com/';
 const SUPABASE_URL = 'https://etusezzqkjvbyackadag.supabase.co';
 const PUBLIC_API_KEY = 'sb_publishable_l39cEER1HlCOOZ_rBXS9HQ_EElvijk5';
 /** Sign-in links must come from the studio address, not the account that

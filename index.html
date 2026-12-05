@@ -564,10 +564,11 @@ window.addEventListener("error", e => {
       if (back) { back.focus(); back.setSelectionRange(where, where); }
       return;
     }
-    // A half-typed one-off item has nowhere to be restored from, so hold the
-    // repaint instead. Reachable since the block moved above the grid.
-    const offList = S.view === "sale" && S.step === 2
-      && (focused === "cName" || focused === "cPrice");
+    // A half-typed new item has nowhere to be restored from, so hold the
+    // repaint instead. Both adders sit above their list, so they get used.
+    const offList = (S.view === "sale" && S.step === 2
+        && (focused === "cName" || focused === "cPrice"))
+      || (S.view === "stock" && (focused === "nName" || focused === "nPrice"));
     const typing = (S.studio && S.view === "sale" && (S.step === 1 || S.step === 3))
       || offList
       || (S.view === "stock" && (S.stockMode === "count" || S.editItem))
@@ -1145,6 +1146,7 @@ window.addEventListener("error", e => {
     const shown = q
       ? S.items.filter(i => (i.name||"").toLowerCase().includes(q) || (i.sku||"").toLowerCase().includes(q))
       : S.items;
+    const noMatch = !!q && !shown.length;
 
     $app.innerHTML = `
       <h2>Stock${ONE_STUDIO ? "" : " at " + esc(studioName(S.studio))}</h2>
@@ -1167,17 +1169,23 @@ window.addEventListener("error", e => {
       </div>
       <p class="note" style="margin:-6px 0 10px">${shown.length} of ${S.items.length} item${S.items.length===1?"":"s"}</p>
 
-      <div class="item-head"><span>No.</span><span>Item</span><span class="r">Price</span><span class="r">On hand</span><span></span></div>
-      ${shown.length ? shown.map(itemRow).join("") : `<div class="empty">${q ? "Nothing matches that." : "No items yet. Add your first below."}</div>`}
-
+      <!-- Above the list, like the sale screen's off-list adder: a new piece
+           gets entered while it is in your hand, and the list is ~190 rows
+           long. Opens itself when a search matches nothing. -->
       ${S.canWrite ? `
-        <h2>Add an item</h2>
-        <div class="custom-grid">
-          <label class="field" style="margin:0"><span>Name</span><input class="small" id="nName" placeholder="e.g. Wombat, small"></label>
-          <label class="field" style="margin:0"><span>Price $</span><input class="small" id="nPrice" inputmode="decimal" placeholder="0"></label>
-          <button class="btn" id="nAdd" style="min-height:46px">Add</button>
-        </div>
-        <p class="note">It takes the next free number — write that on the tag with the price.</p>` : ""}
+        <details class="custom" ${(!S.items.length || noMatch) ? "open" : ""}>
+          <summary>Add a new item</summary>
+          <div class="custom-grid">
+            <label class="field" style="margin:0"><span>Name</span><input class="small" id="nName" placeholder="e.g. Wombat, small"></label>
+            <label class="field" style="margin:0"><span>Price $</span><input class="small" id="nPrice" inputmode="decimal" placeholder="0"></label>
+            <button class="btn" id="nAdd" style="min-height:46px">Add</button>
+          </div>
+          <p class="note" style="margin:0 0 4px">It takes the next free number — write that on the tag with the price.</p>
+        </details>` : ""}
+
+      <div class="item-head"><span>No.</span><span>Item</span><span class="r">Price</span><span class="r">On hand</span><span></span></div>
+      ${shown.length ? shown.map(itemRow).join("") : `<div class="empty">${q ? "Nothing matches that." : "No items yet. Add your first above."}</div>`}
+
       ${S.downloads && tracked.length ? `<div class="actions"><button class="btn ghost wide" id="csv">Download stock as CSV</button></div>` : ""}`;
 
     const $find = document.getElementById("itemFind");

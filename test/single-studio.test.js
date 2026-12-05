@@ -142,6 +142,18 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
       assert.ok(d.getElementById('itemFind'), 'a 190-item list needs a search box');
       assert.ok(d.getElementById('nAdd'), 'adding an item belongs on the same screen');
 
+      // the adder must sit above the list, not under ~190 rows
+      const adder = d.querySelector('details.custom'), head = d.querySelector('.item-head');
+      assert.ok(adder && head, 'expected the adder and the column headings');
+      assert.ok(adder.compareDocumentPosition(head) & 4, 'the adder must come before the item list');
+      assert.equal(adder.hasAttribute('open'), false, 'closed while items match');
+      const f0 = d.getElementById('itemFind');
+      f0.value = 'zzzz'; f0.dispatchEvent(new W.Event('input')); await wait(80);
+      assert.ok(d.querySelector('details.custom').hasAttribute('open'), 'a search matching nothing should open it');
+      const f1 = d.getElementById('itemFind');
+      f1.value = ''; f1.dispatchEvent(new W.Event('input')); await wait(80);
+      console.log('4a add-new-item sits above the list, and opens itself when nothing matches');
+
       // find, open, edit
       const find = d.getElementById('itemFind');
       find.value = 'wombat'; find.dispatchEvent(new W.Event('input')); await wait(80);
