@@ -5,29 +5,33 @@
 const COUNTER_URL = 'https://counter.gardenerandson.com/';
 const SUPABASE_URL = 'https://etusezzqkjvbyackadag.supabase.co';
 const PUBLIC_API_KEY = 'sb_publishable_l39cEER1HlCOOZ_rBXS9HQ_EElvijk5';
-/** Sign-in links must come from the studio address, not the account that
- *  happens to own this script. MailApp cannot set a sender, so delivery goes
- *  through GmailApp with an explicit from — which requires SENDER to be a
- *  verified "Send mail as" alias on this Google account. If it is not, Gmail
- *  silently falls back to the account address and links keep landing in spam. */
-const SENDER = 'hello@gardenerandson.com';
+/** SENDER IS DELIBERATELY NOT SET, AND THIS FILE DELIBERATELY DOES NOT MENTION
+ *  GmailApp ANYWHERE.
+ *
+ *  Mail goes out as the account that owns this script (hello@lundbech.me), not
+ *  as hello@gardenerandson.com, and sometimes lands in spam. That is a known
+ *  cosmetic fault, kept on purpose, because the cure was worse:
+ *
+ *  MailApp cannot set a sender. Only GmailApp can, and GmailApp requires the
+ *  https://mail.google.com/ scope — read, send and permanently delete all mail
+ *  on the account. Apps Script works out required scopes statically over the
+ *  whole file, so a single GmailApp reference anywhere in it, even in a helper
+ *  nobody calls, demands that scope from the minute trigger too. On 5 Dec that
+ *  took the mailer down for two hours: every execution still reported
+ *  Completed while jobs sat at state=pending and expired after five retries.
+ *
+ *  To switch senders, all of these have to be true at once:
+ *    1. hello@gardenerandson.com is a verified "Send mail as" alias on the
+ *       owning account (it already is, and is the default).
+ *    2. The send uses GmailApp.sendEmail(to, subject, body, {from: SENDER}).
+ *    3. Somebody runs a function by hand in the editor and approves the new
+ *       scope. Nothing works until this happens, and nothing says so clearly,
+ *       because deliverCounterMail catches its own send errors.
+ *  Step 3 is a person's decision, not a deployment step. Do not paste a
+ *  GmailApp version into the live project unless that person is there to click
+ *  through it in the same sitting. */
 
 /** Run once yourself, approve Google permissions, and retain the execution log. */
-/** Run this by hand from the editor after changing which Google services this
- *  script uses. It does nothing but ask for the permissions the current code
- *  needs. It exists because deliverCounterMail catches its own send errors, so
- *  a missing scope never raises the editor's "Review permissions" card: the run
- *  reports Completed, the job sits at state=pending in counter_mail.outbox, and
- *  nothing says why. The minute trigger runs under a stored authorisation and
- *  keeps failing until someone approves the new scopes once. */
-function authoriseMailer() {
-  const aliases = GmailApp.getAliases();
-  if (aliases.indexOf(SENDER) === -1) {
-    throw new Error(SENDER + ' is not a verified "Send mail as" alias on this account. '
-      + 'Add it in Gmail settings first, or sending will fall back to the account address.');
-  }
-  console.log('Gmail authorisation is in place, and ' + SENDER + ' is a verified alias.');
-}
 
 function setupMailer() {
   const props = PropertiesService.getScriptProperties();
@@ -88,10 +92,8 @@ function deliverCounterMail() {
       let sent = !!props.getProperty(marker);
       if (!sent) {
         try {
-          const message = counterMessage_(job);
-          GmailApp.sendEmail(message.to, message.subject, message.body, {
-            name: message.name, htmlBody: message.htmlBody, from: SENDER,
-          });
+          // MailApp, not GmailApp: see the note at the top of this file.
+          MailApp.sendEmail(counterMessage_(job));
           sent = true;
           props.setProperty(marker, String(Date.now()));
         } catch (e) {
