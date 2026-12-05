@@ -95,6 +95,17 @@ const S_email=doc=>{const i=doc.getElementById('email');return i?(i.value||'(bla
   sug[0].click(); await wait(60);
   assert.equal(d.getElementById('email'),null); assert.ok(d.getElementById('scan')); assert.match(d.getElementById('customerHistory').textContent,/Vintage planter/);
   console.log('2b after tapping it:', q('h1').textContent, '| email prefilled:', S_email(d));
+  // The off-list adder has to sit ABOVE the item grid: below it, selling an
+  // untagged plant meant scrolling past every item in the studio.
+  const custom=d.querySelector('details.custom'), grid=d.querySelector('.items');
+  assert.ok(custom&&grid,'expected both the off-list block and the item grid');
+  assert.ok(custom.compareDocumentPosition(grid)&4,'off-list block must come before the item grid');
+  assert.equal(custom.hasAttribute('open'),false,'it should start closed while items match');
+  const sc0=d.getElementById('scan'); sc0.value='zzzz'; sc0.dispatchEvent(new W.Event('input')); await wait(60);
+  assert.ok(d.querySelector('details.custom').hasAttribute('open'),'a search matching nothing should open it');
+  console.log('2c off-list adder sits above the grid, and opens itself when nothing matches');
+  const sc0b=d.getElementById('scan'); sc0b.value=''; sc0b.dispatchEvent(new W.Event('input')); await wait(60);
+  assert.ok(d.querySelector('.items'),'clearing the search should bring the grid back');
   // back out to the name step (items -> contact -> name) and start a clean sale
   d.getElementById('back').click(); await wait(40);
   d.getElementById('back').click(); await wait(40);

@@ -552,16 +552,24 @@ window.addEventListener("error", e => {
 
   // live data never wipes what a steward is typing
   function safeRender(){
-    // a search box must not stop the counts updating; keep the caret instead
-    const find = document.getElementById("itemFind");
-    if (find && document.activeElement === find) {
-      const at = find.selectionStart;
+    const at = document.activeElement;
+    const focused = at && at.id;
+    // A search box must not stop the counts updating — a steward checking
+    // stock needs live numbers more than an undisturbed field. Repaint and put
+    // the caret back instead of skipping the repaint.
+    if (focused === "itemFind" || focused === "scan") {
+      const where = at.selectionStart;
       render();
-      const back = document.getElementById("itemFind");
-      if (back) { back.focus(); back.setSelectionRange(at, at); }
+      const back = document.getElementById(focused);
+      if (back) { back.focus(); back.setSelectionRange(where, where); }
       return;
     }
+    // A half-typed one-off item has nowhere to be restored from, so hold the
+    // repaint instead. Reachable since the block moved above the grid.
+    const offList = S.view === "sale" && S.step === 2
+      && (focused === "cName" || focused === "cPrice");
     const typing = (S.studio && S.view === "sale" && (S.step === 1 || S.step === 3))
+      || offList
       || (S.view === "stock" && (S.stockMode === "count" || S.editItem))
       || S.view === "note" || S.view === "newsletter";
     if (typing) renderChrome(); else render();
@@ -767,21 +775,18 @@ window.addEventListener("error", e => {
     const d = S.draft;
     const qtyOf = id => (d.lines.find(l => l.itemId === id) || {}).qty || 0;
     const t = total(d.lines);
+    const noMatch = !!(S.scan||"").trim() && !visibleItems().length;
     $app.innerHTML = `
       ${stepBar(2)}
       <h1>What are they taking?</h1>
       <p class="lede">Tap an item, or type the number off its tag.</p>
       ${customerHistory(d.name)}
       <div class="scanbar"><input id="scan" placeholder="Tag number or name" autocomplete="off" value="${esc(S.scan||"")}"></div>
-      ${!S.dbReady ? `<div class="empty">Loading items…</div>` :
-        visibleItems().length ? `<div class="items">${visibleItems().map(i => {
-          const q = qtyOf(i.id);
-          const h = onHand(i);
-          const left = h === null ? "" : `<span class="left ${isLow(i)?"low":""}">${h - q} left${h - q <= 0 ? " — out of stock" : ""}</span>`;
-          return `<button class="item ${q?"in":""}" data-id="${esc(i.id)}"><b>${esc(i.name)}</b>${i.sku?`<span class="sku">${esc(i.sku)}</span>`:""}${left}<span class="price">${money(i.price)}</span>${q?`<span class="qty">×${q}</span>`:""}</button>`;
-        }).join("")}</div>` :
-        `<div class="empty">${S.scan ? "Nothing matches that." : "No items yet. Add one below, or set up the list under <b>Items</b>."}</div>`}
-      <details class="custom" ${S.items.length?"":"open"}>
+      <!-- Sits ABOVE the item grid on purpose. Below it, a steward had to
+           scroll past ~190 items to sell a plant that has no tag, which is a
+           thing that happens at the counter mid-sale. It opens itself when a
+           search matches nothing, because that is the moment it is wanted. -->
+      <details class="custom" ${(!S.items.length || noMatch) ? "open" : ""}>
         <summary>Something not on the list</summary>
         <div class="custom-grid">
           <label class="field" style="margin:0"><span>Item</span><input class="small" id="cName" placeholder="e.g. Plant, 140mm"></label>
@@ -790,6 +795,14 @@ window.addEventListener("error", e => {
         </div>
         <label class="row note" style="gap:8px"><input type="checkbox" id="cKeep" ${S.canWrite?"":"disabled"}> Save it to the item list too</label>
       </details>
+      ${!S.dbReady ? `<div class="empty">Loading items…</div>` :
+        visibleItems().length ? `<div class="items">${visibleItems().map(i => {
+          const q = qtyOf(i.id);
+          const h = onHand(i);
+          const left = h === null ? "" : `<span class="left ${isLow(i)?"low":""}">${h - q} left${h - q <= 0 ? " — out of stock" : ""}</span>`;
+          return `<button class="item ${q?"in":""}" data-id="${esc(i.id)}"><b>${esc(i.name)}</b>${i.sku?`<span class="sku">${esc(i.sku)}</span>`:""}${left}<span class="price">${money(i.price)}</span>${q?`<span class="qty">×${q}</span>`:""}</button>`;
+        }).join("")}</div>` :
+        `<div class="empty">${S.scan ? "Nothing matches that." : "No items yet. Add one above, or build the list under <b>Stock</b>."}</div>`}
       ${d.lines.length ? `<div class="basket">
         ${d.lines.map((l,idx) => `<div class="line"><span class="name">${esc(l.name)}</span>
           <button class="qtybtn" data-dec="${idx}" aria-label="One less">−</button><span class="qtyn">${l.qty}</span>

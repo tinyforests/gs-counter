@@ -193,6 +193,22 @@ NOT freeze the list — `safeRender` repaints and restores the caret instead,
 because a steward checking stock on the shop floor needs live numbers more than
 they need an undisturbed text field.
 
+## Selling something that isn't on the list
+
+"Something not on the list" sits **above** the item grid on the sale step, not
+below it. Below, a steward selling an untagged plant had to scroll past every
+item in the studio to reach it — mid-sale, with a customer waiting. It opens
+itself when a search matches nothing, which is the moment it's wanted, and
+`counter.test.js` asserts both the order and the auto-open so it can't drift
+back down the page.
+
+Its two inputs are in `safeRender`'s typing guard. A half-typed one-off item
+can't be restored from state the way a search box can, so a live update from
+the other device holds its repaint instead of wiping the field. The search
+boxes (`#scan`, `#itemFind`) take the opposite treatment deliberately: they
+repaint and put the caret back, because a steward checking stock needs live
+numbers more than an undisturbed field.
+
 ## Width
 
 `.wrap` is a 640px reading column; `renderChrome` adds `.wide` (1180px) on the
