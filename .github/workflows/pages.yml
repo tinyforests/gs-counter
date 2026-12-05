@@ -4,18 +4,13 @@ on:
     branches: [main]
   workflow_dispatch:
 permissions:
-  contents: read
-  pages: write
-  id-token: write
+  contents: write
 concurrency:
   group: pages
   cancel-in-progress: false
 jobs:
   deploy:
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -33,14 +28,31 @@ jobs:
         run: |
           mkdir _site
           cp index.html backend.js config.js .nojekyll _site/
-          # CNAME must be inside the artifact: with an Actions-based Pages
-          # deploy, a CNAME in the repo root alone is never published, and the
-          # custom domain silently reverts on every deploy.
+          # CNAME must be inside the published tree, or the custom domain
+          # reverts on the next deploy.
           cp CNAME _site/
-      - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: _site
-      - name: Publish
-        id: deployment
-        uses: actions/deploy-pages@v4
+      - name: Publish to the gh-pages branch
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # Pages serves the gh-pages branch, NOT an Actions artifact. The
+          # artifact-based deploy (actions/deploy-pages) failed five times in a
+          # row on GitHub's side on 5 Dec 2026 — a valid 26 KB artifact was
+          # uploaded and accepted, then the deployment went
+          # waiting -> queued -> in_progress -> failure in 32s with no error
+          # text, and the Pages environment stayed wedged. A branch deploy does
+          # not use that path. If you switch Source back to GitHub Actions,
+          # restore the configure-pages / upload-pages-artifact / deploy-pages
+          # steps in the same commit, or the site stops updating silently.
+          cd _site
+          git init -q
+          git checkout -q -b gh-pages
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -q -m "Deploy ${GITHUB_SHA} from main"
+          # Force-push: the branch is a snapshot of the current build, not a
+          # history. The history lives on main.
+          git push -q --force \
+            "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" \
+            gh-pages

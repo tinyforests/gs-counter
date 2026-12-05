@@ -21,7 +21,9 @@ Open http://localhost:8080. Authentication redirects must be allowlisted in Supa
 
 ## Deploy
 
-Push to `main`. The Pages workflow runs the supplied counter/gate exercises, packages only `index.html`, `backend.js`, `config.js` and `.nojekyll`, then deploys through GitHub Pages. Source, SQL and mailer files are not included in the hosted static artifact.
+Push to `main`. The Pages workflow runs the supplied counter/gate exercises, packages only `index.html`, `backend.js`, `config.js`, `.nojekyll` and `CNAME`, then force-pushes that tree to the `gh-pages` branch, which Pages serves. Source, SQL and mailer files are never published.
+
+`gh-pages` is build output — don't commit to it by hand; it is overwritten on every deploy. Pages **Source** must stay on **Deploy from a branch → `gh-pages` / root**; see [ARCHITECTURE.md](ARCHITECTURE.md#how-the-site-is-published) for why it isn't the Actions artifact deploy.
 
 ```sh
 git add .
@@ -119,8 +121,8 @@ in ignored `private-import/`; personal histories are never committed here.
 ## Custom domain
 
 `CNAME` holds `counter.gardenerandson.com`, and `.github/workflows/pages.yml`
-copies it into `_site`. Both are needed: Pages here deploys from an Actions
-artifact, so a `CNAME` left only in the repo root is never published and the
+copies it into `_site`. Both are needed: the published tree is what Pages
+serves, so a `CNAME` left only in the repo root is never published and the
 custom domain reverts on the next deploy. If the domain stops resolving, check
 that `cp CNAME _site/` is still in the workflow before touching DNS.
 

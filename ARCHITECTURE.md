@@ -202,16 +202,39 @@ column allowed to wrap rather than clip so a long botanical name stays readable.
 The narrow layout spans the price row across both left columns deliberately —
 otherwise it widens the number column and pushes the name away from its number.
 
-## If a Pages deploy fails
+## How the site is published
 
-`deploy-pages` sometimes fails with "Fetching artifact metadata failed … Found
-0 artifact(s)" even though the upload succeeded. It is transient.
+Pages **serves the `gh-pages` branch**, not an Actions artifact. The workflow
+runs the tests, assembles `_site`, and force-pushes it to `gh-pages` as a
+one-commit snapshot. The branch is output, never edited by hand; the history
+lives on `main`.
 
-**Do not use "Re-run failed jobs".** That re-runs the build too, which uploads a
-second artifact named `github-pages` into the same run, and the next attempt
-fails differently: "Multiple artifacts named github-pages … Artifact count is
-2." Push a commit (an empty one is fine) so a clean run starts instead:
+It was an artifact deploy until 5 Dec 2026, when `actions/deploy-pages` failed
+five times in a row on GitHub's side: a valid 26 KB artifact uploaded and
+accepted, the deployment created, then `waiting → queued → in_progress →
+failure` in 32 seconds with no error text ("Deployment failed, try again
+later"). The workflow was byte-identical to the one that had succeeded two days
+earlier, so nothing in this repo caused it. Switching Source to **Deploy from a
+branch → `gh-pages` / root** published the same files in 16 seconds.
+
+If Source is ever switched back to GitHub Actions, restore the
+`configure-pages` / `upload-pages-artifact` / `deploy-pages` steps in the same
+commit. Otherwise the workflow keeps pushing a branch nobody serves, every run
+goes green, and the site silently stops updating.
+
+### If a deploy fails
+
+A branch deploy either pushes or it doesn't, so read the workflow log first.
+
+**Do not use "Re-run failed jobs"** on a run from the artifact era. That re-ran
+the build as well, uploading a second artifact named `github-pages` into the
+same run, so the next attempt failed differently: "Multiple artifacts named
+github-pages … Artifact count is 2." Push a commit (an empty one is fine) so a
+clean run starts instead:
 
 ```bash
 git commit --allow-empty -m "Redeploy" && git push
 ```
+
+A deploy that succeeded but seems to have changed nothing is usually a cached
+`index.html` in the browser. Hard-refresh before investigating.
