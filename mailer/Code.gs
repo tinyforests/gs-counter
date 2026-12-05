@@ -13,6 +13,22 @@ const PUBLIC_API_KEY = 'sb_publishable_l39cEER1HlCOOZ_rBXS9HQ_EElvijk5';
 const SENDER = 'hello@gardenerandson.com';
 
 /** Run once yourself, approve Google permissions, and retain the execution log. */
+/** Run this by hand from the editor after changing which Google services this
+ *  script uses. It does nothing but ask for the permissions the current code
+ *  needs. It exists because deliverCounterMail catches its own send errors, so
+ *  a missing scope never raises the editor's "Review permissions" card: the run
+ *  reports Completed, the job sits at state=pending in counter_mail.outbox, and
+ *  nothing says why. The minute trigger runs under a stored authorisation and
+ *  keeps failing until someone approves the new scopes once. */
+function authoriseMailer() {
+  const aliases = GmailApp.getAliases();
+  if (aliases.indexOf(SENDER) === -1) {
+    throw new Error(SENDER + ' is not a verified "Send mail as" alias on this account. '
+      + 'Add it in Gmail settings first, or sending will fall back to the account address.');
+  }
+  console.log('Gmail authorisation is in place, and ' + SENDER + ' is a verified alias.');
+}
+
 function setupMailer() {
   const props = PropertiesService.getScriptProperties();
   let token = props.getProperty('COUNTER_MAILER_TOKEN');
