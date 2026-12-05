@@ -201,3 +201,17 @@ grid: stacked on a phone, five aligned columns from 820px up, with the name
 column allowed to wrap rather than clip so a long botanical name stays readable.
 The narrow layout spans the price row across both left columns deliberately —
 otherwise it widens the number column and pushes the name away from its number.
+
+## If a Pages deploy fails
+
+`deploy-pages` sometimes fails with "Fetching artifact metadata failed … Found
+0 artifact(s)" even though the upload succeeded. It is transient.
+
+**Do not use "Re-run failed jobs".** That re-runs the build too, which uploads a
+second artifact named `github-pages` into the same run, and the next attempt
+fails differently: "Multiple artifacts named github-pages … Artifact count is
+2." Push a commit (an empty one is fine) so a clean run starts instead:
+
+```bash
+git commit --allow-empty -m "Redeploy" && git push
+```
