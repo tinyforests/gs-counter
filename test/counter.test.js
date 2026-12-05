@@ -81,7 +81,7 @@ const S_email=doc=>{const i=doc.getElementById('email');return i?(i.value||'(bla
   console.log('1', q('h1').textContent);
   d.querySelector('[data-studio="mont-albert"]').click(); await wait(80);
   console.log('2', q('h1').textContent, '| walk-in button gone:', !d.getElementById('walkin'), '| next disabled with no name:', d.getElementById('next').disabled);
-  d.querySelector('[data-view="settings"]').click(); await wait(40);
+  d.querySelector('[data-view="stock"]').click(); await wait(40);
   d.getElementById('nName').value='Wombat, small'; d.getElementById('nPrice').value='85';
   d.getElementById('nAdd').click(); await wait(120);
   console.log('3 item row:', JSON.stringify(T.items[0]));

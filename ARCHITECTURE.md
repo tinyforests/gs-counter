@@ -120,6 +120,11 @@ The stub matters. The one real bug found during the port (stock updates sent wit
 - **Sales book caps at 500 rows, movements at 100.** Raise in `QUERY`.
 - **Customer contacts are readable by allowlisted stewards.** Name, phone, email sit in `sales`. Narrowing that is an RLS policy on `sales`, not a UI change.
 - **Receipts are `mailto:`, not sent mail.** `openReceipt()` builds a plain-text receipt and clicks a hidden anchor, so the iPad's Mail app opens with it written out and the steward presses send. It goes from whichever account that device uses, and nothing is recorded about whether it was actually sent. Automated sending from `hello@gardenerandson.com` needs a Supabase Edge Function plus an email provider (Resend, Postmark) with SPF and DKIM on the domain — a server-side API key, so it cannot live in this static page. Worth doing once the counter is bedded in; not worth blocking a first day on.
+- **Closing a studio** means moving it from `STUDIOS` to `PAST_STUDIOS` in
+  `config.js`, never deleting it: `studioName()` reads both, so historical rows
+  keep their name. With one studio left the picker is skipped, the device is set
+  automatically, and a device still holding a closed studio moves itself across
+  on next load.
 - **Studio ids are permanent.** They're stored on every sale and as stock keys. Renaming `mont-albert` orphans history. Change the display `name` freely; never the `id`.
 - **Deleting a steward** from the allow list revokes access on their next request, but their existing session's JWT stays valid until it expires (an hour by default).
 
@@ -174,3 +179,25 @@ rather than duplicated, matched on email first and then on name.
 The name step is deliberately NOT in `safeRender`'s typing guard: it restores
 its value and focus on every render, and the day strip has to repaint when the
 other device records something.
+
+## Stock and items are one screen
+
+They were two (Stock for counts, Items for names and prices) and that meant
+editing a price in one place and its count in another. Now one list: number,
+name, price, on hand, with `+`/`−` for quick receiving, and tapping an item
+opens an editor for all of it including the count. A hand-edited count writes a
+movement row the same way receiving does, so the history stays honest.
+
+The list carries ~190 items, so it has a search box. A search in progress does
+NOT freeze the list — `safeRender` repaints and restores the caret instead,
+because a steward checking stock on the shop floor needs live numbers more than
+they need an undisturbed text field.
+
+## Width
+
+`.wrap` is a 640px reading column; `renderChrome` adds `.wide` (1180px) on the
+Stock and Sales screens, which are tables rather than prose. Item rows are a
+grid: stacked on a phone, five aligned columns from 820px up, with the name
+column allowed to wrap rather than clip so a long botanical name stays readable.
+The narrow layout spans the price row across both left columns deliberately —
+otherwise it widens the number column and pushes the name away from its number.

@@ -32,6 +32,11 @@ html,body{margin:0}
 body{background:var(--bg);color:var(--ink);font-family:var(--sans);font-size:17px;line-height:1.55;min-height:100vh;-webkit-font-smoothing:antialiased}
 button,input,select{font:inherit;color:inherit}
 .wrap{max-width:640px;margin:0 auto;padding:0 20px 120px}
+/* The sale flow reads best in a narrow column. The lists do not: on a laptop
+   a 640px column wraps every item name onto three lines. renderChrome adds
+   .wide on the screens that are tables rather than prose. */
+.wrap.wide{max-width:1180px}
+.wrap.wide .lede{max-width:62ch}
 
 /* top bar */
 .top{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:28px 0 20px;border-bottom:1px solid var(--line);flex-wrap:wrap}
@@ -65,6 +70,7 @@ input.small{width:100%;padding:12px;background:var(--panel);border:0;border-bott
 .row.split{justify-content:space-between}
 .actions{display:flex;gap:10px;margin-top:26px;flex-wrap:wrap}
 .actions .btn:last-child{flex:1}
+@media (min-width:820px){.wrap.wide .actions .btn:last-child{flex:0 1 auto;min-width:220px}}
 
 .stocktake-actions{position:sticky;top:0;z-index:5;background:var(--bg);margin:0;padding:12px 0;border-bottom:1px solid var(--line)}
 
@@ -135,9 +141,44 @@ details.custom summary::before{content:"+ ";}
 .x{width:44px;height:44px;background:none;border:1px solid var(--line);cursor:pointer;color:var(--danger);font-size:18px}
 
 .stock-row{display:flex;align-items:center;gap:10px;padding:12px 0;border-bottom:1px solid var(--line)}
-.stock-row .nm{flex:1;line-height:1.25}
+.stock-row .nm{flex:1;line-height:1.25;min-width:0}
 .stock-row .nm small{display:block;font-family:var(--mono);font-size:12px;color:var(--ink-soft)}
 .stock-row .on{font-family:var(--mono);font-size:20px;min-width:46px;text-align:right}
+
+/* Item rows: stacked on a phone, one aligned line on a laptop. The name is
+   given the flexible column and allowed to wrap rather than be clipped, so a
+   long botanical name stays readable instead of trailing off. */
+/* Narrow: number and name on one line, price/count and buttons beneath.
+   The price row spans both left columns so it cannot widen the number's
+   column and push the name away from it. */
+.item-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto;
+  grid-template-areas:"no name name" "meta meta act";gap:4px 10px;align-items:center;
+  padding:12px 0;border-bottom:1px solid var(--line)}
+.item-row .c-no{grid-area:no;font-family:var(--mono);font-size:13px;color:var(--ink-soft)}
+.item-row .c-name{grid-area:name;font-size:17px;line-height:1.3;overflow-wrap:anywhere;
+  text-align:left;background:none;border:0;padding:0;color:inherit;cursor:pointer;font-family:inherit}
+.item-row .c-name:hover{color:var(--accent)}
+.item-row .meta{grid-area:meta;display:flex;gap:14px;align-items:baseline}
+.item-row .c-price{font-family:var(--mono);font-size:15px;color:var(--ink-soft)}
+.item-row .c-on{font-family:var(--mono);font-size:20px;white-space:nowrap}
+.item-row.low .c-on{color:var(--danger);font-weight:500}
+.item-row .c-on .unit{font-family:var(--sans);font-size:13px;color:var(--ink-soft)}
+.item-row .c-act{grid-area:act;display:flex;gap:6px;justify-content:flex-end}
+/* one aligned line once there is room for it */
+@media (min-width:820px){
+  .item-row{grid-template-columns:62px minmax(0,1fr) 110px 96px 104px;
+    grid-template-areas:"no name meta meta act";gap:16px}
+  .item-row .meta{display:contents}
+  .item-row .c-price{text-align:right}
+  .item-row .c-on{text-align:right}
+  .item-row .c-on .unit{display:none}
+}
+.item-head{display:none}
+@media (min-width:820px){
+  .wrap.wide .item-head{display:grid;grid-template-columns:62px minmax(0,1fr) 110px 96px 104px;gap:16px;
+    padding:0 0 8px;border-bottom:2px solid var(--ink);font-size:13px;color:var(--ink-soft)}
+  .wrap.wide .item-head .r{text-align:right}
+}
 .stock-row.low .on{color:var(--danger);font-weight:500}
 .stock-row input.cnt{width:76px;padding:11px 8px;background:var(--panel);border:0;border-bottom:1px solid var(--ink);text-align:right;font-family:var(--mono)}
 .scanbar{display:flex;gap:8px;margin-bottom:14px}
@@ -160,6 +201,9 @@ details.custom summary::before{content:"+ ";}
 #gsGate .brand{font-family:var(--display);font-size:24px;margin-bottom:36px}
 #gsGate .brand em{font-style:italic;font-weight:300;color:var(--accent)}
 #gsGate h1{font-size:clamp(34px,8vw,46px)}
+.item-edit{background:var(--panel);padding:16px;margin:-1px 0 14px;border-left:4px solid var(--accent)}
+.edit-grid{display:grid;grid-template-columns:2fr 1fr 1fr 1fr 1fr;gap:10px}
+@media (max-width:640px){.edit-grid{grid-template-columns:1fr 1fr}}
 .daystrip{margin-top:34px;padding-top:20px;border-top:2px solid var(--ink)}
 .daystrip .num{font-family:var(--mono);font-size:30px;font-weight:500}
 .daystrip .lbl{font-size:14px;color:var(--ink-soft)}
@@ -182,7 +226,6 @@ label.field span,.stats span{font-family:var(--mono);font-size:11px;text-transfo
       <button class="chip" data-view="sale" aria-pressed="true">New sale</button>
       <button class="chip" data-view="log">Sales</button>
       <button class="chip" data-view="stock">Stock</button>
-      <button class="chip" data-view="settings">Items</button>
     </nav>
   </header>
   <div class="studio-line" id="studioLine"></div>
@@ -203,6 +246,10 @@ window.addEventListener("error", e => {
 });
 (() => {
   const STUDIOS = (window.GS_CONFIG && window.GS_CONFIG.STUDIOS) || [];
+  // Closed studios still name themselves on old sales, visits and movements.
+  const PAST_STUDIOS = (window.GS_CONFIG && window.GS_CONFIG.PAST_STUDIOS) || [];
+  const ALL_STUDIOS = STUDIOS.concat(PAST_STUDIOS);
+  const ONE_STUDIO = STUDIOS.length === 1;
   const METHODS = [
     { id: "card", label: "Card", sub: "EFTPOS / tap" },
     { id: "square", label: "Square", sub: "Square reader" },
@@ -225,6 +272,7 @@ window.addEventListener("error", e => {
     noteDraft: "", noteKind: "note", signup: { name: "", email: "" }, busy: false,
     draft: freshDraft(),
     logFilter: "today", stockMode: null, counts: {}, scan: "",
+    itemQuery: "", editItem: null,
     saving: false,
   };
 
@@ -233,7 +281,7 @@ window.addEventListener("error", e => {
   function saveLocal(k,v){ try { localStorage.setItem(k,v); } catch(e){} }
   const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
   const money = n => "$" + (Math.round((Number(n)||0)*100)/100).toLocaleString("en-AU",{minimumFractionDigits: Number(n)%1 ? 2 : 0, maximumFractionDigits:2});
-  const studioName = id => (STUDIOS.find(s => s.id === id) || {}).name || "—";
+  const studioName = id => (ALL_STUDIOS.find(s => s.id === id) || {}).name || "—";
   const methodLabel = id => (METHODS.find(m => m.id === id) || {}).label || id;
   const total = lines => lines.reduce((a,l) => a + l.price * l.qty, 0);
   function toast(msg){ $toast.textContent = msg; $toast.classList.remove("hidden"); clearTimeout(toast.t); toast.t = setTimeout(()=> $toast.classList.add("hidden"), 2600); }
@@ -504,8 +552,17 @@ window.addEventListener("error", e => {
 
   // live data never wipes what a steward is typing
   function safeRender(){
+    // a search box must not stop the counts updating; keep the caret instead
+    const find = document.getElementById("itemFind");
+    if (find && document.activeElement === find) {
+      const at = find.selectionStart;
+      render();
+      const back = document.getElementById("itemFind");
+      if (back) { back.focus(); back.setSelectionRange(at, at); }
+      return;
+    }
     const typing = (S.studio && S.view === "sale" && (S.step === 1 || S.step === 3))
-      || (S.view === "stock" && S.stockMode === "count")
+      || (S.view === "stock" && (S.stockMode === "count" || S.editItem))
       || S.view === "note" || S.view === "newsletter";
     if (typing) renderChrome(); else render();
   }
@@ -519,12 +576,15 @@ window.addEventListener("error", e => {
   });
 
   function renderChrome(){
+    // tables want the width; the sale flow reads better without it
+    document.querySelector(".wrap").classList.toggle("wide", S.view === "stock" || S.view === "log");
     [...$nav.children].forEach(b => b.setAttribute("aria-pressed", String(b.dataset.view === S.view)));
     if (S.studio) {
       const today = S.sales.filter(s => !s.voided && s.studio === S.studio && dayKey(s.createdAt) === dayKey(Date.now()));
       const low = lowItems().length;
-      $studioLine.innerHTML = `<span>${esc(studioName(S.studio))} · today ${money(today.reduce((a,s)=>a+s.total,0))} from ${today.length} sale${today.length===1?"":"s"}${low ? ` · ${low} item${low===1?"":"s"} low` : ""}</span><span><button id="changeStudio">Change studio</button>${window.GS_OPEN_MODE ? "" : ` · ${esc(stewardLabel())} <button id="signOut">Sign out</button>`}</span>`;
-      document.getElementById("changeStudio").onclick = () => { S.studio = null; render(); };
+      $studioLine.innerHTML = `<span>${esc(studioName(S.studio))} · today ${money(today.reduce((a,s)=>a+s.total,0))} from ${today.length} sale${today.length===1?"":"s"}${low ? ` · ${low} item${low===1?"":"s"} low` : ""}</span><span>${ONE_STUDIO ? "" : `<button id="changeStudio">Change studio</button> · `}${window.GS_OPEN_MODE ? "" : `${esc(stewardLabel())} <button id="signOut">Sign out</button>`}</span>`;
+      const $cs = document.getElementById("changeStudio");
+      if ($cs) $cs.onclick = () => { S.studio = null; render(); };
       const $so = document.getElementById("signOut");
       if ($so) $so.onclick = () => { if (confirm("Sign out of the counter on this device?")) window.GS_SIGN_OUT(); };
     } else $studioLine.innerHTML = "";
@@ -537,12 +597,17 @@ window.addEventListener("error", e => {
       $app.innerHTML = `<h1>The counter can't reach the sales book.</h1><p class="lede">The connection to the database failed. Check you're online and reload. If it keeps happening, tell Tyson.</p>`;
       return;
     }
+    if (!S.studio && ONE_STUDIO) { S.studio = STUDIOS[0].id; saveLocal("gs-studio", S.studio); }
+    // a device still set to a studio that has closed moves to the open one
+    if (S.studio && !STUDIOS.some(x => x.id === S.studio)) {
+      S.studio = ONE_STUDIO ? STUDIOS[0].id : null;
+      if (S.studio) saveLocal("gs-studio", S.studio);
+    }
     if (!S.studio) return renderStudioPick();
     if (S.view === "log") return renderLog();
-    if (S.view === "stock") return renderStock();
+    if (S.view === "stock" || S.view === "settings") return renderStock();
     if (S.view === "note") return renderNote();
     if (S.view === "newsletter") return renderNewsletter();
-    if (S.view === "settings") return renderSettings();
     return renderSale();
   }
 
@@ -1006,7 +1071,7 @@ window.addEventListener("error", e => {
     $app.innerHTML = `
       <h2>Sales book</h2>
       <div class="filters">${F.map(([k,l]) => `<button class="chip" data-f="${k}" aria-pressed="${S.logFilter===k}">${l}</button>`).join("")}</div>
-      <div class="filters">${[{id:"all",name:"Both studios"},...STUDIOS].map(s => `<button class="chip" data-s="${s.id}" aria-pressed="${S.logStudio===s.id}">${esc(s.name)}</button>`).join("")}</div>
+      ${ALL_STUDIOS.length > 1 ? `<div class="filters">${[{id:"all",name:"All studios"},...ALL_STUDIOS].map(s => `<button class="chip" data-s="${s.id}" aria-pressed="${S.logStudio===s.id}">${esc(s.name)}</button>`).join("")}</div>` : ""}
       <div class="stats">
         <div><b>${money(sum)}</b><span>takings</span></div>
         <div><b>${live.length}</b><span>sales</span></div>
@@ -1056,61 +1121,184 @@ window.addEventListener("error", e => {
   /* ---------- stock ---------- */
   function renderStock(){
     if (S.stockMode === "count") return renderStocktake();
-    const tracked = S.items.filter(i => onHand(i) !== null);
-    const untracked = S.items.filter(i => onHand(i) === null);
+
     const low = lowItems();
+    const tracked = S.items.filter(i => onHand(i) !== null);
     const value = tracked.reduce((a,i) => a + onHand(i) * (Number(i.price)||0), 0);
     const units = tracked.reduce((a,i) => a + onHand(i), 0);
     const lastCount = S.moves.find(m => m.type === "stocktake" && m.studio === S.studio);
+
+    const q = S.itemQuery.trim().toLowerCase();
+    const shown = q
+      ? S.items.filter(i => (i.name||"").toLowerCase().includes(q) || (i.sku||"").toLowerCase().includes(q))
+      : S.items;
+
     $app.innerHTML = `
-      <h2>Stock at ${esc(studioName(S.studio))}</h2>
-      <p class="lede">Counts are per studio. Selling an item takes it off this list automatically.</p>
+      <h2>Stock${ONE_STUDIO ? "" : " at " + esc(studioName(S.studio))}</h2>
+      <p class="lede">Everything you sell, what it costs and how many are left. Tap an item to change its name, price or tag number.</p>
       <div class="stats">
         <div><b>${units}</b><span>units on hand</span></div>
         <div><b>${money(value)}</b><span>at retail</span></div>
         <div><b>${low.length}</b><span>running low</span></div>
       </div>
       ${low.length ? `<div class="banner">Running low: ${low.map(i => `${esc(i.name)} (${onHand(i)})`).join(", ")}</div>` : ""}
+      ${tracked.length === 0 && S.items.length ? `<div class="banner">Nothing is counted here yet. Run a stocktake to set the opening numbers.</div>` : ""}
       ${S.canWrite ? `<div class="actions" style="margin-top:0">
         <button class="btn ghost" id="history">Recent changes</button>
         <button class="btn" id="startCount">Do a stocktake</button>
       </div>` : ""}
       <p class="note">${lastCount ? `Last counted ${new Date(lastCount.at).toLocaleDateString("en-AU",{day:"numeric",month:"short",year:"numeric"})}.` : "No stocktake recorded here yet."}</p>
-      <h2>On hand</h2>
-      ${tracked.length ? tracked.map(i => `
-        <div class="stock-row ${isLow(i)?"low":""}" data-id="${esc(i.id)}">
-          <span class="nm">${esc(i.name)}<small>${i.sku?esc(i.sku)+" · ":""}${money(i.price)}${otherStudioLine(i)}</small></span>
-          <span class="on">${onHand(i)}</span>
-          ${S.canWrite ? `<button class="qtybtn" data-add="${esc(i.id)}" aria-label="Add stock">+</button>
-          <button class="qtybtn" data-sub="${esc(i.id)}" aria-label="Remove one">−</button>` : ""}
-        </div>`).join("") : `<div class="empty">Nothing counted here yet. Run a stocktake to set your opening numbers.</div>`}
-      ${untracked.length ? `<h2>Not counted here</h2>
-        <p class="note" style="margin-bottom:10px">These sell fine, they just aren't stock-tracked at this studio. A stocktake brings them in.</p>
-        ${untracked.map(i => `<div class="stock-row"><span class="nm">${esc(i.name)}<small>${money(i.price)}${otherStudioLine(i)}</small></span><span class="on">—</span></div>`).join("")}` : ""}
+
+      <div class="scanbar" style="margin-top:22px">
+        <input id="itemFind" placeholder="Find an item by name or number" value="${esc(S.itemQuery)}" autocomplete="off">
+      </div>
+      <p class="note" style="margin:-6px 0 10px">${shown.length} of ${S.items.length} item${S.items.length===1?"":"s"}</p>
+
+      <div class="item-head"><span>No.</span><span>Item</span><span class="r">Price</span><span class="r">On hand</span><span></span></div>
+      ${shown.length ? shown.map(itemRow).join("") : `<div class="empty">${q ? "Nothing matches that." : "No items yet. Add your first below."}</div>`}
+
+      ${S.canWrite ? `
+        <h2>Add an item</h2>
+        <div class="custom-grid">
+          <label class="field" style="margin:0"><span>Name</span><input class="small" id="nName" placeholder="e.g. Wombat, small"></label>
+          <label class="field" style="margin:0"><span>Price $</span><input class="small" id="nPrice" inputmode="decimal" placeholder="0"></label>
+          <button class="btn" id="nAdd" style="min-height:46px">Add</button>
+        </div>
+        <p class="note">It takes the next free number — write that on the tag with the price.</p>` : ""}
       ${S.downloads && tracked.length ? `<div class="actions"><button class="btn ghost wide" id="csv">Download stock as CSV</button></div>` : ""}`;
+
+    const $find = document.getElementById("itemFind");
+    $find.oninput = () => {
+      S.itemQuery = $find.value;
+      render();
+      const el = document.getElementById("itemFind");
+      if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
+    };
 
     const $sc = document.getElementById("startCount");
     if ($sc) $sc.onclick = () => { S.counts = {}; S.stockMode = "count"; render(); };
     const $h = document.getElementById("history");
     if ($h) $h.onclick = () => { S.stockMode = S.stockMode === "history" ? null : "history"; render(); };
+
+    $app.querySelectorAll("[data-open]").forEach(b => b.onclick = () => {
+      S.editItem = S.editItem === b.dataset.open ? null : b.dataset.open; render();
+    });
     $app.querySelectorAll("[data-add]").forEach(b => b.onclick = () => receive(b.dataset.add));
     $app.querySelectorAll("[data-sub]").forEach(b => b.onclick = () => adjustOne(b.dataset.sub, -1));
+    wireItemEditor();
+
+    const $add = document.getElementById("nAdd");
+    if ($add) $add.onclick = async () => {
+      const name = document.getElementById("nName").value.trim();
+      const price = parseFloat(document.getElementById("nPrice").value.replace(/[^0-9.]/g,""));
+      if (!name || !(price >= 0)) { toast("Give it a name and a price."); return; }
+      const num = nextNumber();
+      try {
+        await S.db.collection("items").add({ name, price, sku: num, lowAt: 0, archived: false, createdAt: Date.now() });
+        toast(`${name} is ${num} — write ${num} and ${money(price)} on the tag.`);
+      } catch(e){ toast("Couldn't add that."); }
+    };
+
     if (S.stockMode === "history") {
       const h = document.createElement("div");
       h.innerHTML = `<h2>Recent changes</h2>${S.moves.length ? S.moves.slice(0,40).map(m => `
-        <div class="mv"><div>${esc(movementText(m))}</div><div class="t">${new Date(m.at).toLocaleString("en-AU",{day:"numeric",month:"short",hour:"numeric",minute:"2-digit"})} · ${esc(studioName(m.studio))}</div></div>`).join("") : `<div class="empty">Nothing yet.</div>`}`;
+        <div class="mv"><div>${esc(movementText(m))}</div><div class="t">${new Date(m.at).toLocaleString("en-AU",{day:"numeric",month:"short",hour:"numeric",minute:"2-digit"})}${ONE_STUDIO ? "" : " · " + esc(studioName(m.studio))}</div></div>`).join("") : `<div class="empty">Nothing yet.</div>`}`;
       $app.appendChild(h);
     }
+
     const $csv = document.getElementById("csv");
     if ($csv) $csv.onclick = async () => {
-      const q = v => `"${String(v ?? "").replace(/"/g,'""')}"`;
-      const rows = tracked.map(i => [i.name, i.price, onHand(i), (onHand(i) * (Number(i.price)||0)).toFixed(2), i.lowAt ?? 0].map(q).join(","));
-      try { await S.downloads.save({ filename: `gs-stock-${S.studio}-${dayKey(Date.now())}.csv`, data: ["Item,Price,On hand,Retail value,Alert at", ...rows].join("\n") }); }
+      const qq = v => `"${String(v ?? "").replace(/"/g,'""')}"`;
+      const rows = tracked.map(i => [i.sku||"", i.name, i.price, onHand(i), (onHand(i) * (Number(i.price)||0)).toFixed(2), i.lowAt ?? 0].map(qq).join(","));
+      try { await S.downloads.save({ filename: `gs-stock-${dayKey(Date.now())}.csv`, data: ["No.,Item,Price,On hand,Retail value,Alert at", ...rows].join("\n") }); }
       catch(e){ if (e && e.code !== "declined") toast("Download isn't available here."); }
     };
   }
 
+  function itemRow(i){
+    const h = onHand(i);
+    return `
+      <div class="item-row ${isLow(i)?"low":""}">
+        <span class="c-no">${i.sku ? esc(i.sku) : "—"}</span>
+        <button class="c-name" data-open="${esc(i.id)}">${esc(i.name)}</button>
+        <span class="meta">
+          <span class="c-price">${money(i.price)}</span>
+          <span class="c-on">${h === null ? "—" : h}<small class="unit"> ${h === null ? "not counted" : "on hand"}</small></span>
+        </span>
+        <span class="c-act">${S.canWrite ? `
+          <button class="qtybtn" data-add="${esc(i.id)}" aria-label="Add stock to ${esc(i.name)}">+</button>
+          ${h !== null ? `<button class="qtybtn" data-sub="${esc(i.id)}" aria-label="Remove one ${esc(i.name)}">−</button>` : ""}` : ""}
+        </span>
+      </div>
+      ${S.editItem === i.id ? itemEditor(i) : ""}`;
+  }
+
+  function itemEditor(i){
+    const h = onHand(i);
+    return `
+      <div class="item-edit" data-edit="${esc(i.id)}">
+        <div class="edit-grid">
+          <label class="field" style="margin:0"><span>Name</span><input class="small" data-f="name" value="${esc(i.name)}"></label>
+          <label class="field" style="margin:0"><span>Tag no.</span><input class="small" data-f="sku" inputmode="numeric" value="${esc(i.sku||"")}"></label>
+          <label class="field" style="margin:0"><span>Price $</span><input class="small" data-f="price" inputmode="decimal" value="${esc(i.price)}"></label>
+          <label class="field" style="margin:0"><span>Warn at</span><input class="small" data-f="lowAt" inputmode="numeric" value="${esc(i.lowAt ?? 0)}"></label>
+          <label class="field" style="margin:0"><span>On hand</span><input class="small" data-f="onHand" inputmode="decimal" value="${h === null ? "" : h}" placeholder="not counted"></label>
+        </div>
+        <div class="actions" style="margin-top:14px">
+          <button class="btn ghost" data-remove="${esc(i.id)}">Remove item</button>
+          <button class="btn" data-save="${esc(i.id)}">Save</button>
+        </div>
+        <p class="note">Changing the price only affects sales from now on. Removing hides it from the counter; past sales keep it.</p>
+      </div>`;
+  }
+
+  function wireItemEditor(){
+    const panel = $app.querySelector(".item-edit");
+    if (!panel) return;
+    const id = panel.dataset.edit;
+    const val = f => (panel.querySelector(`[data-f="${f}"]`) || {}).value;
+
+    panel.querySelector("[data-save]").onclick = async () => {
+      const name = String(val("name") || "").trim();
+      if (!name) { toast("Item needs a name."); return; }
+      const price = parseFloat(String(val("price")).replace(/[^0-9.]/g,""));
+      if (!(price >= 0)) { toast("Price needs to be a number."); return; }
+      const lowAt = parseFloat(String(val("lowAt")).replace(/[^0-9.]/g,"")) || 0;
+
+      let sku = cleanSku(val("sku"));
+      if (sku) {
+        if (S.items.some(x => x.id !== id && parseInt(x.sku,10) === parseInt(sku,10))) { toast("That number is already used."); return; }
+        sku = String(parseInt(sku,10)).padStart(3,"0");
+      }
+
+      const patch = { name, price, lowAt, sku: sku || null };
+      const raw = String(val("onHand") || "").trim();
+      const was = onHand(S.items.find(x => x.id === id));
+      if (raw !== "") {
+        const n = parseFloat(raw.replace(/[^0-9.]/g,""));
+        if (!(n >= 0)) { toast("On hand needs to be a number."); return; }
+        if (n !== was) patch.stock = { [S.studio]: n };
+      }
+      try {
+        await S.db.doc("items/" + id).update(patch);
+        if (patch.stock) {
+          await logMovement({ type: "adjust", itemId: id, name, qty: (patch.stock[S.studio] - (was ?? 0)),
+            before: was, after: patch.stock[S.studio], note: "edited by hand" });
+        }
+        S.editItem = null; toast("Saved."); render();
+      } catch(e){ toast("Couldn't save that."); }
+    };
+
+    panel.querySelector("[data-remove]").onclick = async () => {
+      const it = S.items.find(x => x.id === id);
+      if (!confirm(`Remove ${it ? it.name : "this item"} from the counter? Past sales keep it.`)) return;
+      try { await S.db.doc("items/" + id).update({ archived: true }); S.editItem = null; render(); }
+      catch(e){ toast("Couldn't remove that."); }
+    };
+  }
+
   function otherStudioLine(i){
+    if (ONE_STUDIO) return "";
     const other = STUDIOS.find(s => s.id !== S.studio);
     const n = other ? onHand(i, other.id) : null;
     return n === null ? "" : ` · ${esc(other.name)}: ${n}`;
@@ -1188,53 +1376,6 @@ window.addEventListener("error", e => {
     };
   }
 
-  /* ---------- items settings ---------- */
-  function renderSettings(){
-    $app.innerHTML = `
-      <h2>Items</h2>
-      <p class="lede">What stewards can tap on. Each item gets the next free number — write that on the tag with the price. The last column is the level that triggers a low-stock warning.</p>
-      <div id="cat">${S.items.map(i => `
-        <div class="cat-row" data-id="${esc(i.id)}">
-          <input data-k="name" value="${esc(i.name)}" aria-label="Item name" ${S.canWrite?"":"disabled"}>
-          <input data-k="sku" value="${esc(i.sku||"")}" placeholder="No." aria-label="Tag number" ${S.canWrite?"":"disabled"}>
-          <input data-k="price" inputmode="decimal" value="${esc(i.price)}" aria-label="Price" ${S.canWrite?"":"disabled"}>
-          <input data-k="lowAt" inputmode="numeric" value="${esc(i.lowAt ?? 0)}" aria-label="Alert when down to" title="Alert when stock drops to this" ${S.canWrite?"":"disabled"}>
-          ${S.canWrite?`<button class="x" data-del="${esc(i.id)}" aria-label="Remove">×</button>`:"<span></span>"}
-        </div>`).join("") || `<div class="empty">No items yet.</div>`}</div>
-      ${S.canWrite ? `
-      <div class="custom-grid" style="margin-top:14px">
-        <label class="field" style="margin:0"><span>New item</span><input class="small" id="nName" placeholder="e.g. Wombat, small"></label>
-        <label class="field" style="margin:0"><span>Price $</span><input class="small" id="nPrice" inputmode="decimal" placeholder="0"></label>
-        <button class="btn" id="nAdd" style="min-height:46px">Add</button>
-      </div>` : ""}`;
-    $app.querySelectorAll(".cat-row input").forEach(inp => inp.onchange = async () => {
-      const id = inp.closest(".cat-row").dataset.id, k = inp.dataset.k;
-      let v = inp.value.trim();
-      if (k === "sku") {
-        v = cleanSku(v);
-        if (v && S.items.some(x => x.id !== id && parseInt(x.sku,10) === parseInt(v,10))) { toast("That number is already used."); return; }
-        if (v) v = String(parseInt(v,10)).padStart(3,"0");
-      }
-      else if (k === "price" || k === "lowAt") { v = parseFloat(String(v).replace(/[^0-9.]/g,"")); if (!(v >= 0)) { toast("That needs to be a number."); return; } }
-      else if (!v) { toast("Item needs a name."); return; }
-      try { await S.db.doc("items/" + id).update({ [k]: v }); toast("Saved."); } catch(e){ toast("Couldn't save that."); }
-    });
-    $app.querySelectorAll("[data-del]").forEach(b => b.onclick = async () => {
-      try { await S.db.doc("items/" + b.dataset.del).update({ archived: true }); } catch(e){ toast("Couldn't remove that."); }
-    });
-    const $add = document.getElementById("nAdd");
-    if ($add) $add.onclick = async () => {
-      const name = document.getElementById("nName").value.trim();
-      const price = parseFloat(document.getElementById("nPrice").value.replace(/[^0-9.]/g,""));
-      if (!name || !(price >= 0)) { toast("Give it a name and a price."); return; }
-      const num = nextNumber();
-      try {
-        await S.db.collection("items").add({ name, price, sku: num, lowAt: 0, archived: false, createdAt: Date.now() });
-        document.getElementById("nName").value = ""; document.getElementById("nPrice").value = "";
-        toast(`${name} is ${num} — write ${num} and ${money(price)} on the tag.`);
-      } catch(e){ toast("Couldn't add that."); }
-    };
-  }
 
   boot();
 })();
