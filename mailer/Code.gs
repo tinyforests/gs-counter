@@ -79,7 +79,11 @@ function deliverCounterMail() {
           sent = true;
           props.setProperty(marker, String(Date.now()));
         } catch (e) {
-          console.warn('An email could not be sent; it will retry.');
+          // Name the reason. A bare "it will retry" hid a missing Gmail
+          // authorisation for hours on 5 Dec: the run still reported
+          // "Completed" and the job sat pending. Never log job.to or the
+          // message body here — the link in it is a live credential.
+          console.warn('An email could not be sent; it will retry. ' + (e && e.message ? e.message : e));
         }
       }
       // If acknowledgement fails, keep the marker so the next lease does not resend.
