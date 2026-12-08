@@ -83,7 +83,7 @@ products, names, prices or stock are changed by this feature; the legacy
 `Bulbine Lily 14cm` record is not silently linked to a botanical taxon.
 
 Deploy the additive migration
-`supabase/migrations/20261208202411_fmeg_plant_identity.sql` **before** the new
+`supabase/migrations/20261208205538_fmeg_plant_identity.sql` **before** the new
 static page. It adds two nullable identity columns and guards active botanical
 variants against duplicate entries, missing sizes and nonpositive prices.
 Existing legacy items are unaffected. It does not change RLS or grant public
