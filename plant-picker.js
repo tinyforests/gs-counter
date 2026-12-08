@@ -4,11 +4,12 @@
   const formats = ((window.GS_PLANT_SPECIES || {}).formats || []);
   const normalise = s => String(s || '').trim().replace(/\s+/g, ' ').toLowerCase();
   const label = p => p.scientificName + (p.commonNames.length ? ' — ' + p.commonNames[0] : '');
+  const priceLabel = f => '$' + Number(f.price).toFixed(2) + ' incl. GST';
   function mount(host, prefix) {
     if (!host || !plants.length) return;
     const size = document.getElementById(prefix + 'Size');
     size.replaceChildren(new Option('Choose a size', ''));
-    formats.forEach(f => size.append(new Option(f.label + ' · $' + f.price, f.id)));
+    formats.forEach(f => size.append(new Option(f.label + ' · ' + priceLabel(f), f.id)));
     size.onchange = () => {
       const format = formats.find(f => f.id === size.value);
       if (format) document.getElementById(prefix + 'Price').value = format.price;
@@ -28,7 +29,7 @@
     const count = document.createElement('p'); count.className = 'note'; count.setAttribute('aria-live', 'polite');
     const results = document.createElement('div'); results.className = 'plant-picker-results';
     const note = document.createElement('p'); note.className = 'note';
-    note.textContent = formats.map(f => f.label + ' $' + f.price + ', ' + f.fulfilment.toLowerCase()).join(' · ') + '. Check the plant is on hand before recording an in-studio sale.';
+    note.textContent = formats.map(f => f.label + ' ' + priceLabel(f) + ', ' + f.fulfilment.toLowerCase()).join(' · ') + '. Check the plant is on hand before recording an in-studio sale.';
     details.append(summary, searchLabel, count, results, note); host.append(details);
     function render() {
       const query = normalise(search.value);

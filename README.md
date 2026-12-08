@@ -66,12 +66,14 @@ include a searchable Plants of Place picker with all 340 production FMEG taxa.
 Scientific qualifiers and subspecies are preserved. The ecological list does
 not assert that a plant is on hand.
 
-Tyson confirmed these prices on 9 December 2026: **tubestock $4** and **14 cm
-pots $20**. Choosing a format fills its price; ordinary staff price adjustments
-remain possible. 14 cm plants are for Auburn collection only; tubestock can be
-posted at the confirmed flat postage rate of $16.95. All 340 taxa may be
-preordered online. Counter continues to record the in-studio payment method separately.
-It does not charge online payments or calculate postage.
+Tyson confirmed these prices on 9 December 2026: **tubestock $4 + GST ($4.40)**
+and **14 cm pots $20 + GST ($22)**. Choosing a format fills its GST-inclusive
+price; ordinary staff price adjustments remain possible. Counter sums the saved
+prices directly and does not add GST again. Existing saved prices are preserved.
+14 cm plants are for Auburn collection only; tubestock can be posted at the
+confirmed flat postage rate of **$16.95 + GST ($18.65)**. All 340 taxa may be
+preordered online. Counter continues to record the in-studio payment method
+separately. It does not charge online payments or calculate postage.
 
 A selected plant requires a format and a price above zero. Saving it creates a
 normal Counter item with a tag number and its exact scientific name/format.
@@ -99,7 +101,7 @@ creates database products or stock.
 
 The Stock screen's **Paid plant preorders** section reads the latest 100 paid
 `plant_online_orders` records from the companion Plants of Place backend.
-It shows plant, size, quantity, payment total, customer contact, and delivery or
+It shows plant, size, quantity, the final payment total including GST, customer contact, and delivery or
 Auburn collection details. Press **Refresh preorders** to fetch newer records;
 the table is not subscribed to Realtime. This is a record view, not an
 outstanding-fulfilment tracker; no completed/collected status is written here.

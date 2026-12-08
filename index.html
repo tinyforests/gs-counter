@@ -1167,7 +1167,7 @@ window.addEventListener("error", e => {
     const orders = S.onlinePlantOrders;
     const format = id => window.GSPlantPicker ? window.GSPlantPicker.formatLabel(id) : id;
     return `<details class="banner" id="onlinePlantOrders"><summary>Paid plant preorders${orders.length ? ' · ' + orders.length : ''}</summary>
-      <p class="note">Latest 100 paid preorder records. These are separate from in-studio sales and on-hand stock.</p>
+      <p class="note">Latest 100 paid preorder records. Payment totals include GST. These are separate from in-studio sales and on-hand stock.</p>
       <button type="button" class="btn ghost" id="refreshPlantOrders">Refresh preorders</button>
       ${S.onlineOrdersError ? '<p class="note">Could not load online preorders. Refresh to try again.</p>' :
         orders.length ? orders.map(o => {

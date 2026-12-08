@@ -89,30 +89,35 @@ function selectPlant(prefix, scientificName) {
 function selectSize(prefix,size) { const el=d.getElementById(prefix+'Size');el.value=size;el.dispatchEvent(new W.Event('change')); }
 (async()=>{ try {
   T.plant_online_orders.push(
-    {id:'paid-plant',status:'paid',stripe_livemode:true,scientific_name:'Themeda triandra',plant_size:'tubestock',quantity:2,total_cents:'2495',fulfilment:'post',customer_name:'Example <Buyer>',customer_email:'buyer@example.test',shipping_details:{address:{line1:'1 Example Street',city:'Hawthorn',postal_code:'3122'}},paid_at:'2026-12-09T00:00:00Z'},
-    {id:'pending-plant',status:'pending',stripe_livemode:true,scientific_name:'Never display pending',plant_size:'14cm',quantity:1,total_cents:2000},
-    {id:'test-plant',status:'paid',stripe_livemode:false,scientific_name:'Never display sandbox',plant_size:'14cm',quantity:1,total_cents:2000}
+    {id:'paid-plant',status:'paid',stripe_livemode:true,scientific_name:'Themeda triandra',plant_size:'tubestock',quantity:2,total_cents:'2745',fulfilment:'post',customer_name:'Example <Buyer>',customer_email:'buyer@example.test',shipping_details:{address:{line1:'1 Example Street',city:'Hawthorn',postal_code:'3122'}},paid_at:'2026-12-09T00:00:00Z'},
+    {id:'pending-plant',status:'pending',stripe_livemode:true,scientific_name:'Never display pending',plant_size:'14cm',quantity:1,total_cents:2200},
+    {id:'test-plant',status:'paid',stripe_livemode:false,scientific_name:'Never display sandbox',plant_size:'14cm',quantity:1,total_cents:2200}
   );
   await wait(300);
   d.querySelector('[data-studio="mont-albert"]').click(); await wait(30);
   d.querySelector('[data-view="stock"]').click(); await wait(30);
   const preorders=d.getElementById('onlinePlantOrders');
-  assert.match(preorders.textContent,/Themeda triandra/);assert.match(preorders.textContent,/\$24\.95/);
+  assert.match(preorders.textContent,/Payment totals include GST/);
+  assert.match(preorders.textContent,/Themeda triandra/);assert.match(preorders.textContent,/\$27\.45/,'Paid queue displays the final total including GST');
   assert.match(preorders.textContent,/1 Example Street/);assert.match(preorders.textContent,/Example <Buyer>/);
   assert.doesNotMatch(preorders.textContent,/Never display pending/);assert.equal(preorders.querySelector('Buyer'),null);
   assert.doesNotMatch(preorders.textContent,/Never display sandbox/);
   assert.equal(T.sales.length,0,'Reading online orders creates no Counter sales');
-  T.plant_online_orders.push({id:'second-paid',status:'paid',stripe_livemode:true,scientific_name:'Bulbine bulbosa',plant_size:'14cm',quantity:1,total_cents:2000,fulfilment:'pickup',pickup_studio:'hawthorn',customer_name:'Collection Buyer'});
+  T.plant_online_orders.push({id:'second-paid',status:'paid',stripe_livemode:true,scientific_name:'Bulbine bulbosa',plant_size:'14cm',quantity:1,total_cents:2200,fulfilment:'pickup',pickup_studio:'hawthorn',customer_name:'Collection Buyer'});
   d.getElementById('refreshPlantOrders').click();await wait(30);
   assert.match(d.getElementById('onlinePlantOrders').textContent,/Bulbine bulbosa/);
   assert.match(d.getElementById('onlinePlantOrders').textContent,/140 Auburn Road/);
   assert.equal(W.GS_PLANT_SPECIES.plants.length,340);
   assert.equal(new Set(W.GS_PLANT_SPECIES.plants.map(p=>p.scientificName)).size,340);
+  assert.equal(W.GS_PLANT_SPECIES.pricesIncludeGst,true);
+  assert.equal(W.GS_PLANT_SPECIES.formats[0].postage,18.65);
+  assert.match(d.getElementById('nSize').textContent,/\$4\.40 incl\. GST/);
+  assert.match(d.getElementById('nPlantPicker').textContent,/\$22\.00 incl\. GST/);
   const scientificName='Arthropodium strictum';
   selectPlant('n',scientificName);
   d.getElementById('nAdd').click(); await wait(20);
   assert.equal(T.items.length,0,'Selecting a species never creates a free item');
-  selectSize('n','14cm'); assert.equal(d.getElementById('nPrice').value,'20');
+  selectSize('n','14cm'); assert.equal(d.getElementById('nPrice').value,'22');
   if (process.env.COUNTER_PREVIEW) {
     d.querySelectorAll('input').forEach(input => input.setAttribute('value', input.value));
     d.querySelectorAll('option').forEach(option => option.toggleAttribute('selected', option.selected));
@@ -128,26 +133,28 @@ function selectSize(prefix,size) { const el=d.getElementById(prefix+'Size');el.v
   assert.equal(T.items.length,1);
   const item=T.items[0];
   assert.equal(item.scientific_name,scientificName); assert.equal(item.plant_size,'14cm');
-  assert.equal(item.price,20); assert.equal(item.stock,undefined,'No stock is invented');
+  assert.equal(item.price,22); assert.equal(item.stock,undefined,'No stock is invented');
   selectPlant('n',scientificName); selectSize('n','14cm'); d.getElementById('nPrice').value='99';
   d.getElementById('nAdd').click(); await wait(60);
-  assert.equal(T.items.length,1); assert.equal(item.price,20,'Duplicate keeps existing price');
+  assert.equal(T.items.length,1); assert.equal(item.price,22,'Duplicate keeps existing price');
   const editor=d.querySelector('.item-edit'); assert.ok(editor);
   editor.querySelector('[data-f="price"]').value='0'; editor.querySelector('[data-save]').click(); await wait(20);
-  assert.equal(item.price,20,'Mapped plants cannot be repriced free in editor');
+  assert.equal(item.price,22,'Mapped plants cannot be repriced free in editor');
+  editor.querySelector('[data-f="price"]').value='19.5'; editor.querySelector('[data-save]').click(); await wait(60);
+  assert.equal(item.price,19.5,'Staff can retain a custom saved price');
   d.querySelector('[data-view="sale"]').click(); await wait(30);
   const name=d.getElementById('name');name.value='Kim';name.dispatchEvent(new W.Event('input'));await wait(20);
   d.querySelector('#suggest button').click();await wait(30);
   selectPlant('c',scientificName);selectSize('c','14cm');d.getElementById('cPrice').value='99';
   d.getElementById('cAdd').click();await wait(30);
-  assert.equal(T.items.length,1);assert.match(d.querySelector('.basket').textContent,/\$20\b/,'Sale uses existing price');
+  assert.equal(T.items.length,1);assert.match(d.querySelector('.basket').textContent,/\$19\.50/,'Sale preserves the custom saved price');
   const qualified='Arthropodium strictum s.l.';
-  selectPlant('c',qualified);selectSize('c','tubestock');assert.equal(d.getElementById('cPrice').value,'4');
+  selectPlant('c',qualified);selectSize('c','tubestock');assert.equal(d.getElementById('cPrice').value,'4.4');
   d.getElementById('cAdd').click();await wait(80);
   assert.equal(T.items.length,2);assert.equal(T.items[1].scientific_name,qualified);
   d.getElementById('next').click();await wait(20);d.querySelector('[data-m="cash"]').click();await wait(20);d.getElementById('finish').click();await wait(80);
-  assert.equal(T.sales.length,1);assert.equal(T.sales[0].total,24);
-  assert.deepEqual(T.sales[0].lines.map(l=>[l.scientificName,l.plantSize,l.price]),[[scientificName,'14cm',20],[qualified,'tubestock',4]]);
+  assert.equal(T.sales.length,1);assert.equal(T.sales[0].total,23.9,'Sale sums saved GST-inclusive prices without adding GST again');
+  assert.deepEqual(T.sales[0].lines.map(l=>[l.scientificName,l.plantSize,l.price]),[[scientificName,'14cm',19.5],[qualified,'tubestock',4.4]]);
   assert.equal(T.items[0].stock,undefined,'Untracked stock remains untracked');assert.equal(T.items[1].stock,undefined);
-  console.log('PASS: 340 species, format prices, exact taxonomy/size mapping, positive price required, duplicate reuse, saved-price sale, no invented stock, sale snapshots.');
+  console.log('PASS: 340 species, GST-inclusive format prices and online totals, exact taxonomy/size mapping, positive price required, duplicate reuse, custom-price preservation, no invented stock, sale snapshots.');
 } catch(e) { console.error(e);process.exitCode=1; } finally { dom.window.close(); } })();

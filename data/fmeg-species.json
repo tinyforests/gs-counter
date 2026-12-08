@@ -2,22 +2,26 @@
   "sourceCommit": "2a47c9a7c8218b6a99910695172511d42d4ad33e",
   "source": "tinyforests/super-barnacle/curated-plants.json",
   "currency": "AUD",
+  "pricesIncludeGst": true,
   "formats": [
     {
       "id": "tubestock",
       "label": "Tubestock",
-      "price": 4,
+      "price": 4.4,
+      "priceExGst": 4,
       "fulfilment": "Posting available",
-      "postage": 16.95
+      "postage": 18.65,
+      "postageExGst": 16.95
     },
     {
       "id": "14cm",
       "label": "14 cm pot",
-      "price": 20,
+      "price": 22,
+      "priceExGst": 20,
       "fulfilment": "Auburn collection only"
     }
   ],
-  "pricingSource": "Tyson instruction, 9 December 2026: tubestock $4, 14cm $20",
+  "pricingSource": "Tyson instruction, 9 December 2026: tubestock $4 + GST, 14cm $20 + GST, flat postage $16.95 + GST. Counter prices include GST.",
   "plants": [
     {
       "scientificName": "Acacia acinacea",
