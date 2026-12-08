@@ -59,6 +59,57 @@ The jsdom exercises print observed behavior and assert key receipt and sign-in o
 
 Read [ARCHITECTURE.md](ARCHITECTURE.md) before changing the data mapping or stock behavior. The custom domain `counter.gardenerandson.com` is not configured.
 
+## Plants of Place species in Counter
+
+The sale screen's **Something not on the list** and Stock's **Add a new item**
+include a searchable Plants of Place picker with all 340 production FMEG taxa.
+Scientific qualifiers and subspecies are preserved. The ecological list does
+not assert that a plant is on hand.
+
+Tyson confirmed these prices on 9 December 2026: **tubestock $4** and **14 cm
+pots $20**. Choosing a format fills its price; ordinary staff price adjustments
+remain possible. 14 cm plants are for Auburn collection only; tubestock can be
+posted at the confirmed flat postage rate of $16.95. All 340 taxa may be
+preordered online. Counter continues to record the in-studio payment method separately.
+It does not charge online payments or calculate postage.
+
+A selected plant requires a format and a price above zero. Saving it creates a
+normal Counter item with a tag number and its exact scientific name/format.
+Selecting that same scientific name and format again reuses the existing item
+and its saved price. Stock remains untracked until staff count it. No existing
+products, names, prices or stock are changed by this feature; the legacy
+`Bulbine Lily 14cm` record is not silently linked to a botanical taxon.
+
+Deploy the additive migration
+`supabase/migrations/20261208202411_fmeg_plant_identity.sql` **before** the new
+static page. It adds two nullable identity columns and guards active botanical
+variants against duplicate entries, missing sizes and nonpositive prices.
+Existing legacy items are unaffected. It does not change RLS or grant public
+access. Then deploy the page and both `plant-species.js` and `plant-picker.js`;
+the Pages workflow includes these assets.
+
+To refresh the catalogue from a newly exported FMEG inventory:
+
+```sh
+node scripts/sync-fmeg-species.mjs /absolute/path/fmeg-email-species.json
+```
+
+This updates `data/fmeg-species.json` and the generated browser bundle. It never
+creates database products or stock.
+
+The Stock screen's **Paid plant preorders** section reads the latest 100 paid
+`plant_online_orders` records from the companion Plants of Place backend.
+It shows plant, size, quantity, payment total, customer contact, and delivery or
+Auburn collection details. Press **Refresh preorders** to fetch newer records;
+the table is not subscribed to Realtime. This is a record view, not an
+outstanding-fulfilment tracker; no completed/collected status is written here.
+The companion migration must grant SELECT only to authenticated allowlisted
+stewards. No public access or client writes are needed.
+
+Online preorder records stay separate from Counter sales and stock. In-studio
+sales retain the existing stock behavior. Do not later connect live online
+stock to those cached absolute writes without a coordinated atomic stock flow.
+
 ## October 19 update
 
 Customer names are required. The contact step asks for email first; phone and email remain optional. After a sale, staff can open a receipt in their mail app, copy its text, or add an email and save it onto the sale. Active sales can have a receipt opened again from the sales book. These actions prepare an email for manual sending; they do not send automatically. For the October 20 launch, sign-in is temporarily bypassed and public database access is enabled until 00:00 Wednesday 21 October 2026 (Melbourne). Both the page and database enforce this expiry automatically. Anyone can read and change sales, stock and customer contacts during this approved launch window. Receipt buttons open a draft in the device mail app; staff still press Send.

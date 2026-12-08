@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const {JSDOM}=require('jsdom');const fs=require('fs');const path=require('path').join(__dirname,'..')+'/';
 // --- fake supabase-js: tables as arrays of rows, chainable query builder ---
-const T={stewards:[{email:'hello@lundbech.me',name:'Tyson',role:'admin'}],items:[],sales:[],movements:[],visits:[],notes:[],
+const T={stewards:[{email:'hello@lundbech.me',name:'Tyson',role:'admin'}],items:[],sales:[],movements:[],visits:[],notes:[],plant_online_orders:[],
   // as migrate-notion.sql would leave them
   customers:undefined, daily_history:undefined};
 const listeners=[];

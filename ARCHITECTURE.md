@@ -55,6 +55,8 @@ Three tables. The app speaks camelCase documents; Postgres uses snake_case colum
 | `createdAt` / `at` | `created_ms` / `at_ms` | `Date.now()` integers, not timestamps — the app sorts and formats them directly |
 | `lowAt` | `low_at` | low-stock alert threshold |
 | `customerName` | `customer_name` | |
+| `scientificName` | `scientific_name` | Exact taxon on plant items; also retained in new sale line snapshots |
+| `plantSize` | `plant_size` | Stable format IDs `tubestock` / `14cm` for the new picker |
 | `itemCount` | `item_count` | |
 | `stewardId` | `steward_id` | auth uid |
 | `netUnits` | `net_units` | |

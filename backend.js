@@ -24,7 +24,7 @@
   /* ---------- row <-> doc mapping ---------- */
   // appField: columnName
   const MAPS = {
-    items: { name:"name", price:"price", sku:"sku", lowAt:"low_at", archived:"archived", stock:"stock", createdAt:"created_ms" },
+    items: { name:"name", price:"price", sku:"sku", lowAt:"low_at", archived:"archived", stock:"stock", createdAt:"created_ms", scientificName:"scientific_name", plantSize:"plant_size" },
     sales: { createdAt:"created_ms", day:"day", studio:"studio", customerName:"customer_name", phone:"phone", email:"email",
              lines:"lines", itemCount:"item_count", total:"total", method:"method", note:"note", stewardId:"steward_id", stewardEmail:"steward_email", voided:"voided" },
     movements: { at:"at_ms", studio:"studio", by:"by_steward", type:"type", itemId:"item_id", name:"name", qty:"qty",
@@ -35,8 +35,12 @@
     daily_history: { day:"day", studio:"studio", total:"total", dayType:"day_type", source:"source" },
     visits: { at:"at_ms", day:"day", studio:"studio", stewardEmail:"steward_email" },
     notes:  { at:"at_ms", day:"day", studio:"studio", body:"body", kind:"kind", done:"done", stewardEmail:"steward_email" },
+    plant_online_orders: { scientificName:"scientific_name", plantSize:"plant_size", quantity:"quantity",
+      fulfilment:"fulfilment", pickupStudio:"pickup_studio", totalCents:"total_cents", status:"status",
+      customerName:"customer_name", customerEmail:"customer_email", customerPhone:"customer_phone",
+      shippingDetails:"shipping_details", paidAt:"paid_at", stripePaymentIntent:"stripe_payment_intent" },
   };
-  const NUMERIC = new Set(["price","total","qty","before","after","netUnits","lowAt","itemCount","changed","createdAt","at"]);
+  const NUMERIC = new Set(["price","total","qty","before","after","netUnits","lowAt","itemCount","changed","createdAt","at","quantity","totalCents"]);
 
   function toDoc(table, row){
     const m = MAPS[table], doc = { id: table === "daily_history" ? row.day : row.id };
@@ -56,8 +60,8 @@
   }
 
   /* ---------- live collections ---------- */
-  const cache = { items: [], sales: [], movements: [], customers: [], daily_history: [], visits: [], notes: [] };
-  const subs  = { items: [], sales: [], movements: [], customers: [], daily_history: [], visits: [], notes: [] };
+  const cache = { items: [], sales: [], movements: [], customers: [], daily_history: [], visits: [], notes: [], plant_online_orders: [] };
+  const subs  = { items: [], sales: [], movements: [], customers: [], daily_history: [], visits: [], notes: [], plant_online_orders: [] };
   const QUERY = {
     items:     q => q.order("sku", { ascending: true }),
     sales:     q => q.order("created_ms", { ascending: false }).limit(500),
@@ -66,6 +70,7 @@
     daily_history: q => q.order("day", { ascending: false }).limit(1000),
     visits: q => q.order("at_ms", { ascending: false }).limit(2000),
     notes:  q => q.order("at_ms", { ascending: false }).limit(300),
+    plant_online_orders: q => q.eq("status", "paid").eq("stripe_livemode", true).order("paid_at", { ascending: false }).limit(100),
   };
   const snapshot = table => ({ docs: cache[table].map(d => ({ id: d.id, data: () => d })) });
 
@@ -94,6 +99,7 @@
   function wireRealtime(){
     if (wired) return; wired = true;
     for (const table of Object.keys(cache)) {
+      if (table === 'plant_online_orders') continue; // private read-only records, refreshed on demand
       sb.channel("gs-" + table)
         .on("postgres_changes", { event: "*", schema: "public", table }, () => refetch(table))
         .subscribe();
@@ -140,6 +146,7 @@
     const api = {
       orderBy(){ return api; },   // ordering is fixed per table above
       limit(){ return api; },
+      async refresh(){ await refetch(table); },
       doc(id){ return docRef(table, id || crypto.randomUUID()); },
       async add(doc){
         const id = crypto.randomUUID();

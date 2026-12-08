@@ -233,9 +233,19 @@ label.field span,.stats span{font-family:var(--mono);font-size:11px;text-transfo
 </div>
 <div class="toast hidden" id="toast"></div>
 
+<style>
+  [hidden]{display:none!important}
+  .plant-picker{margin:14px 0;padding:14px 0;border-top:1px solid var(--line)}
+  .plant-picker summary{font-family:var(--mono);cursor:pointer;margin-bottom:12px}
+  .plant-picker-results{display:grid;gap:6px;max-height:280px;overflow:auto}
+  .plant-picker-results .btn{text-align:left;justify-content:flex-start;font-size:14px}
+  .field select.small{width:100%;min-height:48px;padding:12px;background:var(--panel);color:var(--ink);border:0;border-bottom:1px solid var(--ink);border-radius:0;font:inherit}
+</style>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
 <script src="config.js"></script>
 <script src="backend.js"></script>
+<script src="plant-species.js"></script>
+<script src="plant-picker.js"></script>
 <script>
 window.addEventListener("error", e => {
   const app = document.getElementById("app");
@@ -269,6 +279,7 @@ window.addEventListener("error", e => {
     view: "sale", step: 0,
     studio: loadLocal("gs-studio"),
     items: [], sales: [], moves: [], customers: [], history: [], visits: [], notes: [],
+    onlinePlantOrders: [], onlineOrdersError: false,
     noteDraft: "", noteKind: "note", signup: { name: "", email: "" }, busy: false,
     draft: freshDraft(),
     logFilter: "today", stockMode: null, counts: {}, scan: "",
@@ -532,6 +543,10 @@ window.addEventListener("error", e => {
     db.collection("notes").onSnapshot(snap => {
       S.notes = snap.docs.map(d => ({ id: d.id, ...d.data() })); safeRender();
     }, err => { console.warn(err); });
+    db.collection('plant_online_orders').onSnapshot(snap => {
+      S.onlinePlantOrders = snap.docs.map(d => ({ id: d.id, ...d.data() })).filter(o => o.status === 'paid');
+      S.onlineOrdersError = false; safeRender();
+    }, () => { S.onlineOrdersError = true; safeRender(); });
     db.collection("customers").onSnapshot(snap => {
       S.customers = snap.docs.map(d => ({ id: d.id, ...d.data() }));
       safeRender();
@@ -567,8 +582,8 @@ window.addEventListener("error", e => {
     // A half-typed new item has nowhere to be restored from, so hold the
     // repaint instead. Both adders sit above their list, so they get used.
     const offList = (S.view === "sale" && S.step === 2
-        && (focused === "cName" || focused === "cPrice"))
-      || (S.view === "stock" && (focused === "nName" || focused === "nPrice"));
+        && ["cName", "cPrice", "cSize", "cPlantFind"].includes(focused))
+      || (S.view === "stock" && ["nName", "nPrice", "nSize", "nPlantFind"].includes(focused));
     const typing = (S.studio && S.view === "sale" && (S.step === 1 || S.step === 3))
       || offList
       || (S.view === "stock" && (S.stockMode === "count" || S.editItem))
@@ -739,9 +754,12 @@ window.addEventListener("error", e => {
   }
 
   function addLine(it){
+    if (it.scientificName && !(Number(it.price) > 0)) { toast("Set this plant's price in Stock before selling it."); return false; }
     const d = S.draft, l = d.lines.find(x => x.itemId === it.id);
     if (l) l.qty++;
-    else d.lines.push({ itemId: it.id, name: it.name, price: Number(it.price)||0, qty: 1 });
+    else d.lines.push({ itemId: it.id, name: it.name, price: Number(it.price)||0, qty: 1,
+      ...(it.scientificName ? { scientificName: it.scientificName, plantSize: it.plantSize } : {}) });
+    return true;
   }
   function visibleItems(){
     const q = (S.scan||"").trim().toLowerCase();
@@ -789,6 +807,8 @@ window.addEventListener("error", e => {
            search matches nothing, because that is the moment it is wanted. -->
       <details class="custom" ${(!S.items.length || noMatch) ? "open" : ""}>
         <summary>Something not on the list</summary>
+        <div id="cPlantPicker"></div>
+        <label class="field" id="cPlantFields" hidden><span>Pot size / plant format</span><select class="small" id="cSize"></select></label>
         <div class="custom-grid">
           <label class="field" style="margin:0"><span>Item</span><input class="small" id="cName" placeholder="e.g. Plant, 140mm"></label>
           <label class="field" style="margin:0"><span>Price $</span><input class="small" id="cPrice" inputmode="decimal" placeholder="0"></label>
@@ -836,22 +856,31 @@ window.addEventListener("error", e => {
       if (S.scan) setTimeout(() => { $scan.focus(); $scan.setSelectionRange($scan.value.length, $scan.value.length); }, 20);
     }
     document.getElementById("cAdd").onclick = async () => {
-      const name = document.getElementById("cName").value.trim();
+      let name = document.getElementById("cName").value.trim();
       const price = parseFloat(document.getElementById("cPrice").value.replace(/[^0-9.]/g,""));
       if (!name || !(price >= 0)) { toast("Give it a name and a price."); return; }
+      const plant = window.GSPlantPicker ? window.GSPlantPicker.fields('c') : {};
+      if (plant.scientificName && (!plant.plantSize || !(price > 0))) { toast("Give this plant a pot size and a price above zero."); return; }
+      if (plant.scientificName) {
+        const existing = S.items.find(i => i.scientificName === plant.scientificName
+          && window.GSPlantPicker.normalise(i.plantSize) === window.GSPlantPicker.normalise(plant.plantSize));
+        if (existing) { if (addLine(existing)) toast("Added the existing plant at its saved price."); render(); return; }
+        name += ' · ' + window.GSPlantPicker.formatLabel(plant.plantSize);
+      }
       const keep = document.getElementById("cKeep").checked;
       let itemId = null;
       if (keep && S.db) {
         const num = nextNumber();
         try {
-          const ref = await S.db.collection("items").add({ name, price, sku: num, lowAt: 0, archived: false, createdAt: Date.now() });
+          const ref = await S.db.collection("items").add({ name, price, sku: num, lowAt: 0, archived: false, createdAt: Date.now(), ...plant });
           itemId = ref.id;
           toast(`Saved to the list as ${num} — write ${num} on its tag.`);
         } catch(e){ toast("Couldn't save to the list, but it's in this sale."); }
       }
-      d.lines.push({ itemId, name, price, qty: 1 });
+      d.lines.push({ itemId, name, price, qty: 1, ...plant });
       render();
     };
+    if (window.GSPlantPicker) window.GSPlantPicker.mount(document.getElementById('cPlantPicker'), 'c');
     document.getElementById("back").onclick = () => { S.step = 1; render(); };
     document.getElementById("next").onclick = () => { S.step = 3; render(); };
   }
@@ -891,7 +920,8 @@ window.addEventListener("error", e => {
     const doc = {
       createdAt: now, day: dayKey(now), studio: S.studio,
       customerName: d.name.trim() || "Walk-in", phone: d.phone.trim(), email: d.email.trim(),
-      lines: d.lines.map(l => ({ itemId: l.itemId, name: l.name, price: l.price, qty: l.qty })),
+      lines: d.lines.map(l => ({ itemId: l.itemId, name: l.name, price: l.price, qty: l.qty,
+        ...(l.scientificName ? { scientificName: l.scientificName, plantSize: l.plantSize } : {}) })),
       itemCount: d.lines.reduce((a,l)=>a+l.qty,0),
       total: Math.round(total(d.lines)*100)/100,
       method: d.method, note: d.note.trim(), stewardId: S.uid || null, stewardEmail: S.stewardEmail || null, voided: false,
@@ -1133,6 +1163,28 @@ window.addEventListener("error", e => {
   }
 
   /* ---------- stock ---------- */
+  function onlinePlantOrdersHtml(){
+    const orders = S.onlinePlantOrders;
+    const format = id => window.GSPlantPicker ? window.GSPlantPicker.formatLabel(id) : id;
+    return `<details class="banner" id="onlinePlantOrders"><summary>Paid plant preorders${orders.length ? ' · ' + orders.length : ''}</summary>
+      <p class="note">Latest 100 paid preorder records. These are separate from in-studio sales and on-hand stock.</p>
+      <button type="button" class="btn ghost" id="refreshPlantOrders">Refresh preorders</button>
+      ${S.onlineOrdersError ? '<p class="note">Could not load online preorders. Refresh to try again.</p>' :
+        orders.length ? orders.map(o => {
+          const shipping = o.shippingDetails || {}, address = shipping.address || {};
+          const delivery = o.fulfilment === 'post'
+            ? [shipping.name, address.line1, address.line2, address.city, address.state, address.postal_code, address.country].filter(Boolean).join(', ')
+            : 'Auburn studio · 140 Auburn Road, Hawthorn';
+          return `<div class="mv"><div><b>${esc(o.scientificName)} · ${esc(format(o.plantSize))} × ${esc(o.quantity)}</b><br>
+            ${esc(o.fulfilment === 'post' ? 'Post' : 'Auburn collection')} · ${money(Number(o.totalCents)/100)} paid<br>
+            ${esc(o.customerName || '')}${o.customerEmail ? ' · ' + esc(o.customerEmail) : ''}${o.customerPhone ? ' · ' + esc(o.customerPhone) : ''}<br>
+            ${esc(delivery || 'Delivery address to confirm in Stripe')}
+            ${/^pi_[A-Za-z0-9]+$/.test(o.stripePaymentIntent || '') ? `<br><a href="https://dashboard.stripe.com/payments/${encodeURIComponent(o.stripePaymentIntent)}" target="_blank" rel="noopener">Payment in Stripe</a>` : ''}
+            </div><div class="t">${o.paidAt ? esc(new Date(o.paidAt).toLocaleString('en-AU')) : ''}<br>${esc(o.id)}</div></div>`;
+        }).join('') : '<p class="note">No paid plant preorders yet.</p>'}
+      </details>`;
+  }
+
   function renderStock(){
     if (S.stockMode === "count") return renderStocktake();
 
@@ -1175,6 +1227,8 @@ window.addEventListener("error", e => {
       ${S.canWrite ? `
         <details class="custom" ${(!S.items.length || noMatch) ? "open" : ""}>
           <summary>Add a new item</summary>
+          <div id="nPlantPicker"></div>
+          <label class="field" id="nPlantFields" hidden><span>Pot size / plant format</span><select class="small" id="nSize"></select></label>
           <div class="custom-grid">
             <label class="field" style="margin:0"><span>Name</span><input class="small" id="nName" placeholder="e.g. Wombat, small"></label>
             <label class="field" style="margin:0"><span>Price $</span><input class="small" id="nPrice" inputmode="decimal" placeholder="0"></label>
@@ -1183,6 +1237,7 @@ window.addEventListener("error", e => {
           <p class="note" style="margin:0 0 4px">It takes the next free number — write that on the tag with the price.</p>
         </details>` : ""}
 
+      ${onlinePlantOrdersHtml()}
       <div class="item-head"><span>No.</span><span>Item</span><span class="r">Price</span><span class="r">On hand</span><span></span></div>
       ${shown.length ? shown.map(itemRow).join("") : `<div class="empty">${q ? "Nothing matches that." : "No items yet. Add your first above."}</div>`}
 
@@ -1207,18 +1262,35 @@ window.addEventListener("error", e => {
     $app.querySelectorAll("[data-add]").forEach(b => b.onclick = () => receive(b.dataset.add));
     $app.querySelectorAll("[data-sub]").forEach(b => b.onclick = () => adjustOne(b.dataset.sub, -1));
     wireItemEditor();
+    const $refreshOrders = document.getElementById('refreshPlantOrders');
+    if ($refreshOrders) $refreshOrders.onclick = async () => {
+      $refreshOrders.disabled = true;
+      try { await S.db.collection('plant_online_orders').refresh(); }
+      catch (e) { S.onlineOrdersError = true; render(); }
+      const details = document.getElementById('onlinePlantOrders'); if (details) details.open = true;
+      const button = document.getElementById('refreshPlantOrders'); if (button) button.disabled = false;
+    };
 
     const $add = document.getElementById("nAdd");
     if ($add) $add.onclick = async () => {
-      const name = document.getElementById("nName").value.trim();
+      let name = document.getElementById("nName").value.trim();
       const price = parseFloat(document.getElementById("nPrice").value.replace(/[^0-9.]/g,""));
       if (!name || !(price >= 0)) { toast("Give it a name and a price."); return; }
+      const plant = window.GSPlantPicker ? window.GSPlantPicker.fields('n') : {};
+      if (plant.scientificName && (!plant.plantSize || !(price > 0))) { toast("Give this plant a pot size and a price above zero."); return; }
+      if (plant.scientificName) {
+        const existing = S.items.find(i => i.scientificName === plant.scientificName
+          && window.GSPlantPicker.normalise(i.plantSize) === window.GSPlantPicker.normalise(plant.plantSize));
+        if (existing) { S.editItem = existing.id; S.itemQuery = existing.name; toast("This plant and size are already on the list."); render(); return; }
+        name += ' · ' + window.GSPlantPicker.formatLabel(plant.plantSize);
+      }
       const num = nextNumber();
       try {
-        await S.db.collection("items").add({ name, price, sku: num, lowAt: 0, archived: false, createdAt: Date.now() });
+        await S.db.collection("items").add({ name, price, sku: num, lowAt: 0, archived: false, createdAt: Date.now(), ...plant });
         toast(`${name} is ${num} — write ${num} and ${money(price)} on the tag.`);
       } catch(e){ toast("Couldn't add that."); }
     };
+    if (window.GSPlantPicker) window.GSPlantPicker.mount(document.getElementById('nPlantPicker'), 'n');
 
     if (S.stockMode === "history") {
       const h = document.createElement("div");
@@ -1264,6 +1336,8 @@ window.addEventListener("error", e => {
           <label class="field" style="margin:0"><span>Price $</span><input class="small" data-f="price" inputmode="decimal" value="${esc(i.price)}"></label>
           <label class="field" style="margin:0"><span>Warn at</span><input class="small" data-f="lowAt" inputmode="numeric" value="${esc(i.lowAt ?? 0)}"></label>
           <label class="field" style="margin:0"><span>On hand</span><input class="small" data-f="onHand" inputmode="decimal" value="${h === null ? "" : h}" placeholder="not counted"></label>
+          ${i.scientificName ? `<label class="field" style="margin:0"><span>Scientific name</span><input class="small" value="${esc(i.scientificName)}" readonly></label>
+          <label class="field" style="margin:0"><span>Pot size / plant format</span><input class="small" data-f="plantSize" value="${esc(i.plantSize || '')}"></label>` : ""}
         </div>
         <div class="actions" style="margin-top:14px">
           <button class="btn ghost" data-remove="${esc(i.id)}">Remove item</button>
@@ -1284,6 +1358,9 @@ window.addEventListener("error", e => {
       if (!name) { toast("Item needs a name."); return; }
       const price = parseFloat(String(val("price")).replace(/[^0-9.]/g,""));
       if (!(price >= 0)) { toast("Price needs to be a number."); return; }
+      const item = S.items.find(x => x.id === id);
+      const plantSize = item && item.scientificName ? String(val('plantSize') || '').trim() : '';
+      if (item && item.scientificName && (!(price > 0) || !plantSize)) { toast("Give this plant a pot size and a price above zero."); return; }
       const lowAt = parseFloat(String(val("lowAt")).replace(/[^0-9.]/g,"")) || 0;
 
       let sku = cleanSku(val("sku"));
@@ -1293,6 +1370,7 @@ window.addEventListener("error", e => {
       }
 
       const patch = { name, price, lowAt, sku: sku || null };
+      if (item && item.scientificName) patch.plantSize = plantSize;
       const raw = String(val("onHand") || "").trim();
       const was = onHand(S.items.find(x => x.id === id));
       if (raw !== "") {
