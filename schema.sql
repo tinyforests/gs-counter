@@ -28,6 +28,8 @@ $$;
 create table if not exists public.items (
   id         uuid primary key,
   name       text not null,
+  scientific_name text,
+  plant_size text,
   sku        text,
   price      numeric(10,2) not null default 0,
   low_at     numeric(10,2) not null default 0,

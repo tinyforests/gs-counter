@@ -1,0 +1,160 @@
+const assert = require('node:assert/strict');
+const {JSDOM}=require('jsdom');const fs=require('fs');const path=require('path').join(__dirname,'..')+'/';
+// --- fake supabase-js: tables as arrays of rows, chainable query builder ---
+const T={stewards:[{email:'michele@gardenerandson.com',name:'Michele',role:'steward'}],items:[],sales:[],movements:[],visits:[],notes:[],plant_online_orders:[],
+  // as migrate-notion.sql would leave them
+  customers:[
+    {id:'c1',name:'Kim & Daryl Example',email:'kim@example.com',phone:'0400 000 001',note:'[Notion purchase links]\nVintage planter — price not recorded\n[/Notion purchase links]',from_notion:true,shop_known:false,since:'2025-11-05'},
+    {id:'c2',name:'Lori',email:null,phone:'0400 000 002',note:null,from_notion:true,shop_known:true,since:'2026-03-27'}],
+  daily_history:[
+    {day:'2026-10-15',studio:'mont-albert',total:80,day_type:'Steady',source:'notion-steward-logs'},
+    {day:'2026-10-16',studio:'mont-albert',total:13,day_type:'Quiet',source:'notion-steward-logs'}]};
+const listeners=[];
+function from(table){
+  const q={_f:[],_op:null,_payload:null,
+    select(){q._op='select';return q;}, order(){return q;}, limit(){return q;},
+    eq(c,v){q._f.push(r=>String(r[c])===String(v));return q;},
+    insert(row){q._op='insert';q._payload=row;return q;},
+    delete(){q._op='delete';return q;},
+    update(patch){q._op='update';q._payload=patch;return q;},
+    maybeSingle(){return q._run().then(res=>({data:(res.data||[])[0]||null,error:res.error}));},
+    _run(){
+      const match=()=>T[table].filter(r=>q._f.every(f=>f(r)));
+      if(q._op==='insert'){
+        const rows=Array.isArray(q._payload)?q._payload:[q._payload];
+        for(const r of rows){
+          const pk = table==='daily_history' ? 'day' : 'id';
+          if(T[table].some(x=>x[pk]===r[pk])) return Promise.resolve({data:null,error:{message:'duplicate key value violates unique constraint'}});
+          if(table==='customers'&&T[table].some(x=>(x.name||'').toLowerCase()===(r.name||'').toLowerCase())) return Promise.resolve({data:null,error:{message:'duplicate key value violates unique constraint "customers_name_key"'}});
+          if(table==='items'&&r.sku&&T[table].some(x=>x.sku===r.sku)) return Promise.resolve({data:null,error:{message:'duplicate key value violates unique constraint "items_sku_key"'}});
+          T[table].push(JSON.parse(JSON.stringify(r)));
+        }
+        listeners.forEach(l=>l(table));
+        return Promise.resolve({data:rows,error:null});
+      }
+      if(q._op==='delete'){
+        if(!q._f.length) return Promise.resolve({data:null,error:{message:'unfiltered delete refused by test harness'}});
+        const keep=T[table].filter(r=>!q._f.every(f=>f(r)));
+        const removed=T[table].length-keep.length; T[table].length=0; T[table].push(...keep);
+        listeners.forEach(l=>l(table));
+        return Promise.resolve({data:{removed},error:null});
+      }
+      if(q._op==='update'){
+        const rows=match();
+        if(!q._f.length) return Promise.resolve({data:null,error:{message:'unfiltered update refused by test harness'}});
+        rows.forEach(r=>Object.assign(r,JSON.parse(JSON.stringify(q._payload))));
+        listeners.forEach(l=>l(table));
+        return Promise.resolve({data:rows,error:null});
+      }
+      return Promise.resolve({data:match(),error:null});
+    },
+    then(res,rej){return q._run().then(res,rej);}
+  };
+  return q;
+}
+let authCb=null;
+const sbClient={from,
+  channel(){const ch={on(ev,cfg,fn){listeners.push(t=>{if(t===cfg.table)fn();});return ch;},subscribe(){return ch;}};return ch;},
+  auth:{getSession:async()=>({data:{session:{user:{id:'u-1',email:'michele@gardenerandson.com'}}}}),
+        onAuthStateChange:cb=>{authCb=cb;}, signInWithOtp:async()=>({error:null}), signOut:async()=>({error:null})}};
+
+const html=fs.readFileSync(path+'index.html','utf8')
+  .replace(/<script src="https:\/\/cdn[^"]*"><\/script>/,'')
+  .replace('<script src="config.js"></script>','')
+  .replace('<script src="plant-species.js"></script>',()=>'<script>'+fs.readFileSync(path+'plant-species.js','utf8')+'</script>')
+  .replace('<script src="plant-picker.js"></script>',()=>'<script>'+fs.readFileSync(path+'plant-picker.js','utf8')+'</script>')
+  .replace('<script src="backend.js"></script>','<script>'+fs.readFileSync(path+'backend.js','utf8')+'</script>');
+const dom=new JSDOM(html,{runScripts:'dangerously',pretendToBeVisual:true,url:'https://counter.gardenerandson.com/',beforeParse(w){
+  w.GS_CONFIG={SUPABASE_URL:'x',SUPABASE_ANON_KEY:'y',REQUIRE_SIGN_IN:true,STUDIOS:[{id:'mont-albert',name:'Mont Albert',addr:'2 Churchill Street'},{id:'hawthorn',name:'Hawthorn',addr:'140 Auburn Road'}]};
+  w.supabase={createClient:()=>sbClient};
+  w.crypto={randomUUID:()=>'id-'+Math.random().toString(36).slice(2,10)};
+  w.onerror=(m,s,l,c,e)=>{process.exitCode=1;console.error('ONERROR',m);};
+  w.confirm=()=>true;
+  w.prompt=()=>'5'; w.URL.createObjectURL=()=>'blob:x'; w.URL.revokeObjectURL=()=>{};
+}});
+const d=dom.window.document,W=dom.window,wait=ms=>new Promise(r=>setTimeout(r,ms));
+// catch the receipt instead of letting jsdom try to open Mail
+d.addEventListener('click',e=>{const a=e.target.closest&&e.target.closest('a[href^="mailto:"]');if(a){W.__mailto=a.getAttribute('href');e.preventDefault();}},true);
+const q=s=>d.querySelector(s);
+const S_email=doc=>{const i=doc.getElementById('email');return i?(i.value||'(blank)'):'(skipped the contact step)';};
+
+// Same isolated Supabase harness as counter.test.js. No production writes.
+function selectPlant(prefix, scientificName) {
+  const search=d.getElementById(prefix+'PlantFind');
+  search.value=scientificName; search.dispatchEvent(new W.Event('input'));
+  const button=[...d.querySelectorAll('#'+prefix+'PlantPicker button')].find(b=>b.textContent.startsWith(scientificName+' — '));
+  assert.ok(button, 'Exact scientific name is searchable: '+scientificName);
+  button.click();
+}
+function selectSize(prefix,size) { const el=d.getElementById(prefix+'Size');el.value=size;el.dispatchEvent(new W.Event('change')); }
+(async()=>{ try {
+  T.plant_online_orders.push(
+    {id:'paid-plant',status:'paid',stripe_livemode:true,scientific_name:'Themeda triandra',plant_size:'tubestock',quantity:2,total_cents:'2745',fulfilment:'post',customer_name:'Example <Buyer>',customer_email:'buyer@example.test',shipping_details:{address:{line1:'1 Example Street',city:'Hawthorn',postal_code:'3122'}},paid_at:'2026-12-09T00:00:00Z'},
+    {id:'pending-plant',status:'pending',stripe_livemode:true,scientific_name:'Never display pending',plant_size:'14cm',quantity:1,total_cents:2200},
+    {id:'test-plant',status:'paid',stripe_livemode:false,scientific_name:'Never display sandbox',plant_size:'14cm',quantity:1,total_cents:2200}
+  );
+  await wait(300);
+  d.querySelector('[data-studio="mont-albert"]').click(); await wait(30);
+  d.querySelector('[data-view="stock"]').click(); await wait(30);
+  const preorders=d.getElementById('onlinePlantOrders');
+  assert.match(preorders.textContent,/Payment totals include GST/);
+  assert.match(preorders.textContent,/Themeda triandra/);assert.match(preorders.textContent,/\$27\.45/,'Paid queue displays the final total including GST');
+  assert.match(preorders.textContent,/1 Example Street/);assert.match(preorders.textContent,/Example <Buyer>/);
+  assert.doesNotMatch(preorders.textContent,/Never display pending/);assert.equal(preorders.querySelector('Buyer'),null);
+  assert.doesNotMatch(preorders.textContent,/Never display sandbox/);
+  assert.equal(T.sales.length,0,'Reading online orders creates no Counter sales');
+  T.plant_online_orders.push({id:'second-paid',status:'paid',stripe_livemode:true,scientific_name:'Bulbine bulbosa',plant_size:'14cm',quantity:1,total_cents:2200,fulfilment:'pickup',pickup_studio:'hawthorn',customer_name:'Collection Buyer'});
+  d.getElementById('refreshPlantOrders').click();await wait(30);
+  assert.match(d.getElementById('onlinePlantOrders').textContent,/Bulbine bulbosa/);
+  assert.match(d.getElementById('onlinePlantOrders').textContent,/140 Auburn Road/);
+  assert.equal(W.GS_PLANT_SPECIES.plants.length,340);
+  assert.equal(new Set(W.GS_PLANT_SPECIES.plants.map(p=>p.scientificName)).size,340);
+  assert.equal(W.GS_PLANT_SPECIES.pricesIncludeGst,true);
+  assert.equal(W.GS_PLANT_SPECIES.formats[0].postage,18.65);
+  assert.match(d.getElementById('nSize').textContent,/\$4\.40 incl\. GST/);
+  assert.match(d.getElementById('nPlantPicker').textContent,/\$22\.00 incl\. GST/);
+  const scientificName='Arthropodium strictum';
+  selectPlant('n',scientificName);
+  d.getElementById('nAdd').click(); await wait(20);
+  assert.equal(T.items.length,0,'Selecting a species never creates a free item');
+  selectSize('n','14cm'); assert.equal(d.getElementById('nPrice').value,'22');
+  if (process.env.COUNTER_PREVIEW) {
+    d.querySelectorAll('input').forEach(input => input.setAttribute('value', input.value));
+    d.querySelectorAll('option').forEach(option => option.toggleAttribute('selected', option.selected));
+    d.querySelector('#nPlantPicker details').open = true;
+    d.getElementById('toast').classList.add('hidden');
+    fs.writeFileSync(process.env.COUNTER_PREVIEW, dom.serialize().replace(/<script\b[^>]*>[\s\S]*?<\/script>/g, ''));
+  }
+  d.getElementById('nPrice').value='0';
+  d.getElementById('nAdd').click(); await wait(20);
+  assert.equal(T.items.length,0,'Zero-price botanical items blocked');
+  selectSize('n','14cm');
+  d.getElementById('nAdd').click(); await wait(80);
+  assert.equal(T.items.length,1);
+  const item=T.items[0];
+  assert.equal(item.scientific_name,scientificName); assert.equal(item.plant_size,'14cm');
+  assert.equal(item.price,22); assert.equal(item.stock,undefined,'No stock is invented');
+  selectPlant('n',scientificName); selectSize('n','14cm'); d.getElementById('nPrice').value='99';
+  d.getElementById('nAdd').click(); await wait(60);
+  assert.equal(T.items.length,1); assert.equal(item.price,22,'Duplicate keeps existing price');
+  const editor=d.querySelector('.item-edit'); assert.ok(editor);
+  editor.querySelector('[data-f="price"]').value='0'; editor.querySelector('[data-save]').click(); await wait(20);
+  assert.equal(item.price,22,'Mapped plants cannot be repriced free in editor');
+  editor.querySelector('[data-f="price"]').value='19.5'; editor.querySelector('[data-save]').click(); await wait(60);
+  assert.equal(item.price,19.5,'Staff can retain a custom saved price');
+  d.querySelector('[data-view="sale"]').click(); await wait(30);
+  const name=d.getElementById('name');name.value='Kim';name.dispatchEvent(new W.Event('input'));await wait(20);
+  d.querySelector('#suggest button').click();await wait(30);
+  selectPlant('c',scientificName);selectSize('c','14cm');d.getElementById('cPrice').value='99';
+  d.getElementById('cAdd').click();await wait(30);
+  assert.equal(T.items.length,1);assert.match(d.querySelector('.basket').textContent,/\$19\.50/,'Sale preserves the custom saved price');
+  const qualified='Arthropodium strictum s.l.';
+  selectPlant('c',qualified);selectSize('c','tubestock');assert.equal(d.getElementById('cPrice').value,'4.4');
+  d.getElementById('cAdd').click();await wait(80);
+  assert.equal(T.items.length,2);assert.equal(T.items[1].scientific_name,qualified);
+  d.getElementById('next').click();await wait(20);d.querySelector('[data-m="cash"]').click();await wait(20);d.getElementById('finish').click();await wait(80);
+  assert.equal(T.sales.length,1);assert.equal(T.sales[0].total,23.9,'Sale sums saved GST-inclusive prices without adding GST again');
+  assert.deepEqual(T.sales[0].lines.map(l=>[l.scientificName,l.plantSize,l.price]),[[scientificName,'14cm',19.5],[qualified,'tubestock',4.4]]);
+  assert.equal(T.items[0].stock,undefined,'Untracked stock remains untracked');assert.equal(T.items[1].stock,undefined);
+  console.log('PASS: 340 species, GST-inclusive format prices and online totals, exact taxonomy/size mapping, positive price required, duplicate reuse, custom-price preservation, no invented stock, sale snapshots.');
+} catch(e) { console.error(e);process.exitCode=1; } finally { dom.window.close(); } })();

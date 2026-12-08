@@ -26,7 +26,7 @@ function boot({ savedStudio } = {}) {
       { id: 's1', created_ms: Date.now() - 86400000, day: '2026-12-04', studio: 'mont-albert',
         customer_name: 'Bev', total: 40, method: 'cash', lines: [], item_count: 1, voided: false },
     ],
-    movements: [], visits: [], notes: [], customers: [], daily_history: [],
+    movements: [], visits: [], notes: [], plant_online_orders: [], customers: [], daily_history: [],
   };
   const listeners = [];
   const from = table => {

@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const {JSDOM}=require('jsdom');const fs=require('fs');const path=require('path').join(__dirname,'..')+'/';
 function run(label,session,stewardRows,requireSignIn,expiry){
-  const T={stewards:stewardRows,items:[],sales:[],movements:[]};
+  const T={stewards:stewardRows,items:[],sales:[],movements:[],plant_online_orders:[]};
   const from=table=>{const q={_f:[],select(){return q;},order(){return q;},limit(){return q;},eq(c,v){q._f.push(r=>String(r[c])===String(v));return q;},
     maybeSingle(){const rows=T[table].filter(r=>q._f.every(f=>f(r)));return Promise.resolve({data:rows[0]||null,error:null});},
     insert(){return q;},update(){return q;},then(res){return Promise.resolve({data:T[table],error:null}).then(res);}};return q;};
