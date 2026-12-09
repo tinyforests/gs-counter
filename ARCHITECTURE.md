@@ -42,7 +42,7 @@ db.collection("sales").doc().set({...})         // insert with a client-made uui
 db.doc("items/" + id).update({...})            // partial update
 ```
 
-`orderBy()` and `limit()` exist but are no-ops — ordering and limits are fixed per table in `backend.js`'s `QUERY` map (items by sku ascending; sales by time descending, 500; movements by time descending, 100). The app calls them for historical reasons. If you need the sales book to go past 500 rows, raise it there, not in the app.
+`orderBy()` and `limit()` exist but are no-ops — ordering and limits are fixed per table in `backend.js`'s `QUERY` map (items by sku then ID ascending, fetched in pages of 500; sales by time descending, 500; movements by time descending, 100). The app calls them for historical reasons. If you need the sales book to go past 500 rows, raise it there, not in the app.
 
 There is no `delete`. Items are archived (`archived: true`) and sales are voided (`voided: true`). Nothing is ever removed, which is what makes the sales book trustworthy at BAS time.
 
@@ -101,7 +101,7 @@ This is why the anon key is safe in a public repo. Without a session whose email
 
 ## Realtime
 
-Each table has a Supabase channel; any change triggers a **full refetch** of that table, not an incremental patch. Crude, and fine at this size — the biggest query is 500 sales. If the sales book ever gets large, this is the first thing to fix.
+Each table has a Supabase channel; changes trigger a **full refetch** of that table. Item events are debounced for 100ms to combine bulk catalogue imports. Items load in ordered pages of 500 to avoid the Data API row cap; a failed page keeps the previous complete snapshot. Newer refreshes supersede older ones. Sales still load the latest 500 rows.
 
 `safeRender()` in `index.html` guards against live updates wiping a steward's half-typed input: while someone is on the name, contact, payment or stocktake screen, incoming data updates the header only, not the form. Any new screen with text inputs needs adding to that check.
 

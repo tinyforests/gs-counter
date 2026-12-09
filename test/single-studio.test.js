@@ -32,14 +32,14 @@ function boot({ savedStudio } = {}) {
   const from = table => {
     const q = {
       _f: [], _op: null, _payload: null,
-      select() { q._op = 'select'; return q; }, order() { return q; }, limit() { return q; },
+      select() { q._op = 'select'; return q; }, order() { return q; }, limit() { return q; }, range(from, to) { q._range = [from, to]; return q; },
       eq(c, v) { q._f.push(r => String(r[c]) === String(v)); return q; },
       insert(row) { q._op = 'insert'; q._payload = row; return q; },
       update(patch) { q._op = 'update'; q._payload = patch; return q; },
       delete() { q._op = 'delete'; return q; },
       maybeSingle() { return q._run().then(r => ({ data: (r.data || [])[0] || null, error: r.error })); },
       _run() {
-        const match = () => T[table].filter(r => q._f.every(f => f(r)));
+        const match = () => { const rows = T[table].filter(r => q._f.every(f => f(r))); return q._range ? rows.slice(q._range[0], q._range[1] + 1) : rows; };
         if (q._op === 'insert') {
           const rows = Array.isArray(q._payload) ? q._payload : [q._payload];
           rows.forEach(r => T[table].push(JSON.parse(JSON.stringify(r))));
@@ -71,7 +71,7 @@ function boot({ savedStudio } = {}) {
   const html = fs.readFileSync(path + 'index.html', 'utf8')
     .replace(/<script src="https:\/\/cdn[^"]*"><\/script>/, '')
     .replace('<script src="config.js"></script>', '')
-    .replace('<script src="backend.js"></script>', '<script>' + fs.readFileSync(path + 'backend.js', 'utf8') + '</script>');
+    .replace(/<script src="backend\.js(?:\?[^"\s]*)?"><\/script>/, '<script>' + fs.readFileSync(path + 'backend.js', 'utf8') + '</script>');
 
   const store = {};
   if (savedStudio) store['gs-studio'] = savedStudio;

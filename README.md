@@ -57,7 +57,7 @@ The jsdom exercises print observed behavior and assert key receipt and sign-in o
 - Allowlisted stewards can read customer contact details. The admin label does not implement separate database permissions.
 - Signing in has been verified through a sent-email copy; arrival in the requested inbox still needs tracing.
 
-Read [ARCHITECTURE.md](ARCHITECTURE.md) before changing the data mapping or stock behavior. The custom domain `counter.gardenerandson.com` is not configured.
+Read [ARCHITECTURE.md](ARCHITECTURE.md) before changing the data mapping or stock behavior. The live custom domain is `counter.gardenerandson.com`.
 
 ## Plants of Place species in Counter
 
@@ -98,6 +98,29 @@ node scripts/sync-fmeg-species.mjs /absolute/path/fmeg-email-species.json
 
 This updates `data/fmeg-species.json` and the generated browser bundle. It never
 creates database products or stock.
+
+Stock has **All items** and **Plants** filters. Search accepts botanical names,
+common names, formats and tag numbers. The item loader retrieves every page,
+including archived tags, and keeps its last complete snapshot if a later page
+fails.
+
+To put the full catalogue directly in Stock, generate the data-only seed with
+`node scripts/build-fmeg-plant-seed.mjs`, then review
+`scripts/seed-fmeg-plants.sql`. Deploy the paginated items loader before applying
+the seed: 388 existing rows plus 680 plant variants exceed the default 1,000-row
+API limit. The seed adds each of the 340 taxa in both formats, with the confirmed
+GST-inclusive prices and `stock: {}`. They display **not counted** until staff
+enter real quantities; no opening stock or preorder stock is invented.
+
+The seed locks item writes while allocating unused numeric tags after the
+highest existing tag, including archived items. Stable UUIDs and exact botanical
+name/format matching make it repeatable: existing prices, stock, names and
+archived state stay untouched. An archived exact variant is skipped, not
+reactivated. Common-name similarities do not link legacy products. UUID identity
+collisions abort, and a before/after hash assertion aborts the transaction if any
+pre-existing row changes. Keep the returned audit with the deployment record.
+`npm test` runs the generated SQL against isolated PGlite to check both formats,
+idempotency, legacy preservation, duplicate/archive handling and rollback guards.
 
 The Stock screen's **Paid plant preorders** section reads the latest 100 paid
 `plant_online_orders` records from the companion Plants of Place backend.

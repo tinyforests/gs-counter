@@ -243,7 +243,7 @@ label.field span,.stats span{font-family:var(--mono);font-size:11px;text-transfo
 </style>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
 <script src="config.js"></script>
-<script src="backend.js"></script>
+<script src="backend.js?v=6fd242ee5649"></script>
 <script src="plant-species.js"></script>
 <script src="plant-picker.js"></script>
 <script>
@@ -283,7 +283,7 @@ window.addEventListener("error", e => {
     noteDraft: "", noteKind: "note", signup: { name: "", email: "" }, busy: false,
     draft: freshDraft(),
     logFilter: "today", stockMode: null, counts: {}, scan: "",
-    itemQuery: "", editItem: null,
+    itemQuery: "", stockFilter: "all", editItem: null,
     saving: false,
   };
 
@@ -1194,10 +1194,14 @@ window.addEventListener("error", e => {
     const units = tracked.reduce((a,i) => a + onHand(i), 0);
     const lastCount = S.moves.find(m => m.type === "stocktake" && m.studio === S.studio);
 
+    const plants = S.items.filter(i => i.scientificName);
+    const candidates = S.stockFilter === "plants" ? plants : S.items;
+    const aliases = new Map(((window.GS_PLANT_SPECIES || {}).plants || []).map(p =>
+      [p.scientificName, (p.commonNames || []).join(" ")]));
     const q = S.itemQuery.trim().toLowerCase();
     const shown = q
-      ? S.items.filter(i => (i.name||"").toLowerCase().includes(q) || (i.sku||"").toLowerCase().includes(q))
-      : S.items;
+      ? candidates.filter(i => [i.name, i.sku, i.scientificName, i.plantSize, aliases.get(i.scientificName)].join(" ").toLowerCase().includes(q))
+      : candidates;
     const noMatch = !!q && !shown.length;
 
     $app.innerHTML = `
@@ -1216,8 +1220,13 @@ window.addEventListener("error", e => {
       </div>` : ""}
       <p class="note">${lastCount ? `Last counted ${new Date(lastCount.at).toLocaleDateString("en-AU",{day:"numeric",month:"short",year:"numeric"})}.` : "No stocktake recorded here yet."}</p>
 
-      <div class="scanbar" style="margin-top:22px">
-        <input id="itemFind" placeholder="Find an item by name or number" value="${esc(S.itemQuery)}" autocomplete="off">
+      <div class="actions" style="margin-top:22px" role="group" aria-label="Stock category">
+        <button class="chip" data-stock-filter="all" aria-pressed="${S.stockFilter === 'all'}">All items (${S.items.length})</button>
+        <button class="chip" data-stock-filter="plants" aria-pressed="${S.stockFilter === 'plants'}">Plants (${plants.length})</button>
+      </div>
+      ${S.stockFilter === 'plants' ? '<p class="note">Plant prices include GST. “Not counted” means an on-hand quantity has not been recorded.</p>' : ''}
+      <div class="scanbar" style="margin-top:14px">
+        <input id="itemFind" aria-label="Find stock" placeholder="Find by plant, common name or number" value="${esc(S.itemQuery)}" autocomplete="off">
       </div>
       <p class="note" style="margin:-6px 0 10px">${shown.length} of ${S.items.length} item${S.items.length===1?"":"s"}</p>
 
@@ -1244,6 +1253,9 @@ window.addEventListener("error", e => {
       ${S.downloads && tracked.length ? `<div class="actions"><button class="btn ghost wide" id="csv">Download stock as CSV</button></div>` : ""}`;
 
     const $find = document.getElementById("itemFind");
+    $app.querySelectorAll('[data-stock-filter]').forEach(button => button.onclick = () => {
+      S.stockFilter = button.dataset.stockFilter; S.editItem = null; render();
+    });
     $find.oninput = () => {
       S.itemQuery = $find.value;
       render();
