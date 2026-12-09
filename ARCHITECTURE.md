@@ -257,3 +257,13 @@ git commit --allow-empty -m "Redeploy" && git push
 
 A deploy that succeeded but seems to have changed nothing is usually a cached
 `index.html` in the browser. Hard-refresh before investigating.
+
+## Online plant carts
+
+The private paid-preorder list reads both historical `plant_online_orders` and
+new `plant_cart_orders` snapshots, filtered to paid live payments, merged by
+payment date and capped at 100 orders. Cart `line_items` retain snake_case
+immutable line snapshots inside the `lineItems` document field. They are
+read-only in Counter and never create in-studio sales or physical stock.
+Refresh fetches both tables; failure of either keeps existing visible records
+and shows an error independently of the other table.
