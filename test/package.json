@@ -3,9 +3,10 @@
   "private": true,
   "description": "Tests for G&S Counter. The app itself has no dependencies; jsdom is only used here.",
   "scripts": {
-    "test": "node counter.test.js && node gate.test.js && node no-migration.test.js && node single-studio.test.js && node plant-picker.test.js"
+    "test": "node counter.test.js && node gate.test.js && node no-migration.test.js && node single-studio.test.js && node plant-picker.test.js && node stock-catalogue.test.js && node plant-seed.test.js"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "0.5.17",
     "jsdom": "^26.0.0"
   }
 }

@@ -2,13 +2,13 @@ const assert = require('node:assert/strict');
 const {JSDOM}=require('jsdom');const fs=require('fs');const path=require('path').join(__dirname,'..')+'/';
 function run(label,session,stewardRows,requireSignIn,expiry){
   const T={stewards:stewardRows,items:[],sales:[],movements:[],plant_online_orders:[]};
-  const from=table=>{const q={_f:[],select(){return q;},order(){return q;},limit(){return q;},eq(c,v){q._f.push(r=>String(r[c])===String(v));return q;},
+  const from=table=>{const q={_f:[],select(){return q;},order(){return q;},limit(){return q;}, range(from,to){q._range=[from,to];return q;},eq(c,v){q._f.push(r=>String(r[c])===String(v));return q;},
     maybeSingle(){const rows=T[table].filter(r=>q._f.every(f=>f(r)));return Promise.resolve({data:rows[0]||null,error:null});},
     insert(){return q;},update(){return q;},then(res){return Promise.resolve({data:T[table],error:null}).then(res);}};return q;};
   const sbClient={from,channel(){const c={on(){return c;},subscribe(){return c;}};return c;},
     auth:{getSession:async()=>({data:{session}}),onAuthStateChange(){},signInWithOtp:async()=>({error:null}),signOut:async()=>({error:null})}};
   const html=fs.readFileSync(path+'index.html','utf8').replace(/<script src="https:\/\/cdn[^"]*"><\/script>/,'').replace('<script src="config.js"></script>','')
-    .replace('<script src="backend.js"></script>','<script>'+fs.readFileSync(path+'backend.js','utf8')+'</script>');
+    .replace(/<script src="backend\.js(?:\?[^"\s]*)?"><\/script>/,'<script>'+fs.readFileSync(path+'backend.js','utf8')+'</script>');
   const dom=new JSDOM(html,{runScripts:'dangerously',pretendToBeVisual:true,url:'https://counter.gardenerandson.com/',beforeParse(w){
     w.GS_CONFIG={SUPABASE_URL:'x',SUPABASE_ANON_KEY:'y',REQUIRE_SIGN_IN:requireSignIn,PUBLIC_ACCESS_UNTIL:expiry,STUDIOS:[{id:'mont-albert',name:'Mont Albert',addr:'2 Churchill Street'}]};
     w.supabase={createClient:()=>sbClient}; w.crypto={randomUUID:()=>'id'+Math.random()};

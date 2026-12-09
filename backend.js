@@ -63,7 +63,7 @@
   const cache = { items: [], sales: [], movements: [], customers: [], daily_history: [], visits: [], notes: [], plant_online_orders: [] };
   const subs  = { items: [], sales: [], movements: [], customers: [], daily_history: [], visits: [], notes: [], plant_online_orders: [] };
   const QUERY = {
-    items:     q => q.order("sku", { ascending: true }),
+    items:     q => q.order("sku", { ascending: true }).order("id", { ascending: true }),
     sales:     q => q.order("created_ms", { ascending: false }).limit(500),
     movements: q => q.order("at_ms", { ascending: false }).limit(100),
     customers: q => q.order("name", { ascending: true }).limit(1000),
@@ -74,8 +74,26 @@
   };
   const snapshot = table => ({ docs: cache[table].map(d => ({ id: d.id, data: () => d })) });
 
+  const fetchVersions = {};
+  async function fetchRows(table){
+    if (table !== "items") return await QUERY[table](sb.from(table).select("*"));
+    // Keep each request below the Data API's row limit. Include archived items
+    // so their tag numbers cannot be reused. Only publish a complete snapshot.
+    const rows = [], pageSize = 500;
+    for (let start = 0; ; start += pageSize) {
+      const page = await QUERY.items(sb.from("items").select("*")).range(start, start + pageSize - 1);
+      if (page.error || !Array.isArray(page.data)) return { data: null, error: page.error || new Error("Invalid item response") };
+      rows.push(...page.data);
+      if (page.data.length < pageSize) return { data: rows, error: null };
+    }
+  }
   async function refetch(table){
-    const { data, error } = await QUERY[table](sb.from(table).select("*"));
+    const version = fetchVersions[table] = (fetchVersions[table] || 0) + 1;
+    let result;
+    try { result = await fetchRows(table); }
+    catch (error) { result = { data: null, error }; }
+    if (fetchVersions[table] !== version) return;
+    const { data, error } = result;
     // customers and daily_history only exist once migrate-notion.sql has been
     // run, and that import is optional — a missing table is not a failure, the
     // features that read it just stay empty.
@@ -95,13 +113,18 @@
     subs[table].forEach(s => s.cb(snapshot(table)));
   }
 
-  let wired = false;
+  let wired = false, itemRefreshTimer;
   function wireRealtime(){
     if (wired) return; wired = true;
     for (const table of Object.keys(cache)) {
       if (table === 'plant_online_orders') continue; // private read-only records, refreshed on demand
       sb.channel("gs-" + table)
-        .on("postgres_changes", { event: "*", schema: "public", table }, () => refetch(table))
+        .on("postgres_changes", { event: "*", schema: "public", table }, () => {
+          if (table !== "items") return refetch(table);
+          // A catalogue import emits many row events; refresh it once per burst.
+          clearTimeout(itemRefreshTimer);
+          itemRefreshTimer = setTimeout(() => refetch(table), 100);
+        })
         .subscribe();
     }
   }
