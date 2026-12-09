@@ -71,7 +71,7 @@ and **14 cm pots $20 + GST ($22)**. Choosing a format fills its GST-inclusive
 price; ordinary staff price adjustments remain possible. Counter sums the saved
 prices directly and does not add GST again. Existing saved prices are preserved.
 14 cm plants are for Auburn collection only; tubestock can be posted at the
-confirmed flat postage rate of **$16.95 + GST ($18.65)**. All 340 taxa may be
+confirmed flat postage rate of **$13.95 including GST per order**. All 340 taxa may be
 preordered online. Counter continues to record the in-studio payment method
 separately. It does not charge online payments or calculate postage.
 
@@ -123,7 +123,7 @@ pre-existing row changes. Keep the returned audit with the deployment record.
 idempotency, legacy preservation, duplicate/archive handling and rollback guards.
 
 The Stock screen's **Paid plant preorders** section reads the latest 100 paid
-`plant_online_orders` records from the companion Plants of Place backend.
+`plant_online_orders` and `plant_cart_orders` records from the companion Plants of Place backend.
 It shows plant, size, quantity, the final payment total including GST, customer contact, and delivery or
 Auburn collection details. Press **Refresh preorders** to fetch newer records;
 the table is not subscribed to Realtime. This is a record view, not an

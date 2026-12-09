@@ -243,7 +243,7 @@ label.field span,.stats span{font-family:var(--mono);font-size:11px;text-transfo
 </style>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
 <script src="config.js"></script>
-<script src="backend.js?v=6fd242ee5649"></script>
+<script src="backend.js?v=8081cc216204"></script>
 <script src="plant-species.js"></script>
 <script src="plant-picker.js"></script>
 <script>
@@ -279,7 +279,7 @@ window.addEventListener("error", e => {
     view: "sale", step: 0,
     studio: loadLocal("gs-studio"),
     items: [], sales: [], moves: [], customers: [], history: [], visits: [], notes: [],
-    onlinePlantOrders: [], onlineOrdersError: false,
+    onlinePlantOrders: [], onlineCartOrders: [], onlineOrdersErrors: {},
     noteDraft: "", noteKind: "note", signup: { name: "", email: "" }, busy: false,
     draft: freshDraft(),
     logFilter: "today", stockMode: null, counts: {}, scan: "",
@@ -543,10 +543,12 @@ window.addEventListener("error", e => {
     db.collection("notes").onSnapshot(snap => {
       S.notes = snap.docs.map(d => ({ id: d.id, ...d.data() })); safeRender();
     }, err => { console.warn(err); });
-    db.collection('plant_online_orders').onSnapshot(snap => {
-      S.onlinePlantOrders = snap.docs.map(d => ({ id: d.id, ...d.data() })).filter(o => o.status === 'paid');
-      S.onlineOrdersError = false; safeRender();
-    }, () => { S.onlineOrdersError = true; safeRender(); });
+    for (const [table, key] of [['plant_online_orders', 'onlinePlantOrders'], ['plant_cart_orders', 'onlineCartOrders']]) {
+      db.collection(table).onSnapshot(snap => {
+        S[key] = snap.docs.map(d => ({ id: d.id, ...d.data() })).filter(o => o.status === 'paid');
+        S.onlineOrdersErrors[table] = false; safeRender();
+      }, () => { S.onlineOrdersErrors[table] = true; safeRender(); });
+    }
     db.collection("customers").onSnapshot(snap => {
       S.customers = snap.docs.map(d => ({ id: d.id, ...d.data() }));
       safeRender();
@@ -1164,18 +1166,20 @@ window.addEventListener("error", e => {
 
   /* ---------- stock ---------- */
   function onlinePlantOrdersHtml(){
-    const orders = S.onlinePlantOrders;
+    const orders = [...S.onlinePlantOrders, ...S.onlineCartOrders]
+      .sort((a,b) => (Date.parse(b.paidAt) || 0) - (Date.parse(a.paidAt) || 0)).slice(0,100);
     const format = id => window.GSPlantPicker ? window.GSPlantPicker.formatLabel(id) : id;
     return `<details class="banner" id="onlinePlantOrders"><summary>Paid plant preorders${orders.length ? ' · ' + orders.length : ''}</summary>
       <p class="note">Latest 100 paid preorder records. Payment totals include GST. These are separate from in-studio sales and on-hand stock.</p>
       <button type="button" class="btn ghost" id="refreshPlantOrders">Refresh preorders</button>
-      ${S.onlineOrdersError ? '<p class="note">Could not load online preorders. Refresh to try again.</p>' :
-        orders.length ? orders.map(o => {
+      ${Object.values(S.onlineOrdersErrors).some(Boolean) ? '<p class="note">Some online preorders could not load. Refresh to try again.</p>' : ''}
+      ${orders.length ? orders.map(o => {
           const shipping = o.shippingDetails || {}, address = shipping.address || {};
           const delivery = o.fulfilment === 'post'
             ? [shipping.name, address.line1, address.line2, address.city, address.state, address.postal_code, address.country].filter(Boolean).join(', ')
             : 'Auburn studio · 140 Auburn Road, Hawthorn';
-          return `<div class="mv"><div><b>${esc(o.scientificName)} · ${esc(format(o.plantSize))} × ${esc(o.quantity)}</b><br>
+          const lines = Array.isArray(o.lineItems) ? o.lineItems : [{scientific_name:o.scientificName,plant_size:o.plantSize,quantity:o.quantity}];
+          return `<div class="mv"><div>${lines.map(line => `<b>${esc(line.scientific_name)} · ${esc(format(line.plant_size))} × ${esc(line.quantity)}</b>`).join('<br>')}<br>
             ${esc(o.fulfilment === 'post' ? 'Post' : 'Auburn collection')} · ${money(Number(o.totalCents)/100)} paid<br>
             ${esc(o.customerName || '')}${o.customerEmail ? ' · ' + esc(o.customerEmail) : ''}${o.customerPhone ? ' · ' + esc(o.customerPhone) : ''}<br>
             ${esc(delivery || 'Delivery address to confirm in Stripe')}
@@ -1277,8 +1281,10 @@ window.addEventListener("error", e => {
     const $refreshOrders = document.getElementById('refreshPlantOrders');
     if ($refreshOrders) $refreshOrders.onclick = async () => {
       $refreshOrders.disabled = true;
-      try { await S.db.collection('plant_online_orders').refresh(); }
-      catch (e) { S.onlineOrdersError = true; render(); }
+      await Promise.all(['plant_online_orders', 'plant_cart_orders'].map(async table => {
+        try { await S.db.collection(table).refresh(); }
+        catch (e) { S.onlineOrdersErrors[table] = true; render(); }
+      }));
       const details = document.getElementById('onlinePlantOrders'); if (details) details.open = true;
       const button = document.getElementById('refreshPlantOrders'); if (button) button.disabled = false;
     };

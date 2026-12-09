@@ -10,8 +10,8 @@
       "price": 4.4,
       "priceExGst": 4,
       "fulfilment": "Posting available",
-      "postage": 18.65,
-      "postageExGst": 16.95
+      "postage": 13.95,
+      "postageExGst": 12.68
     },
     {
       "id": "14cm",
@@ -21,7 +21,7 @@
       "fulfilment": "Auburn collection only"
     }
   ],
-  "pricingSource": "Tyson instruction, 9 December 2026: tubestock $4 + GST, 14cm $20 + GST, flat postage $16.95 + GST. Counter prices include GST.",
+  "pricingSource": "Tyson instruction, 9 December 2026: tubestock $4 + GST, 14cm $20 + GST, flat postage $13.95 including GST per order. Counter prices include GST.",
   "plants": [
     {
       "scientificName": "Acacia acinacea",

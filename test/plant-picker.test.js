@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const {JSDOM}=require('jsdom');const fs=require('fs');const path=require('path').join(__dirname,'..')+'/';
 // --- fake supabase-js: tables as arrays of rows, chainable query builder ---
-const T={stewards:[{email:'michele@gardenerandson.com',name:'Michele',role:'steward'}],items:[],sales:[],movements:[],visits:[],notes:[],plant_online_orders:[],
+const T={stewards:[{email:'michele@gardenerandson.com',name:'Michele',role:'steward'}],items:[],sales:[],movements:[],visits:[],notes:[],plant_online_orders:[],plant_cart_orders:[],
   // as migrate-notion.sql would leave them
   customers:[
     {id:'c1',name:'Kim & Daryl Example',email:'kim@example.com',phone:'0400 000 001',note:'[Notion purchase links]\nVintage planter — price not recorded\n[/Notion purchase links]',from_notion:true,shop_known:false,since:'2025-11-05'},
@@ -9,7 +9,7 @@ const T={stewards:[{email:'michele@gardenerandson.com',name:'Michele',role:'stew
   daily_history:[
     {day:'2026-10-15',studio:'mont-albert',total:80,day_type:'Steady',source:'notion-steward-logs'},
     {day:'2026-10-16',studio:'mont-albert',total:13,day_type:'Quiet',source:'notion-steward-logs'}]};
-const listeners=[];
+const listeners=[]; const failures = new Set();
 function from(table){
   const q={_f:[],_op:null,_payload:null,
     select(){q._op='select';return q;}, order(){return q;}, limit(){return q;}, range(from,to){q._range=[from,to];return q;},
@@ -19,6 +19,7 @@ function from(table){
     update(patch){q._op='update';q._payload=patch;return q;},
     maybeSingle(){return q._run().then(res=>({data:(res.data||[])[0]||null,error:res.error}));},
     _run(){
+      if (failures.has(table)) return Promise.resolve({data:null,error:{message:'Simulated unavailable table'}});
       const match=()=>{ const rows=T[table].filter(r=>q._f.every(f=>f(r))); return q._range ? rows.slice(q._range[0],q._range[1]+1) : rows; };
       if(q._op==='insert'){
         const rows=Array.isArray(q._payload)?q._payload:[q._payload];
@@ -93,6 +94,14 @@ function selectSize(prefix,size) { const el=d.getElementById(prefix+'Size');el.v
     {id:'pending-plant',status:'pending',stripe_livemode:true,scientific_name:'Never display pending',plant_size:'14cm',quantity:1,total_cents:2200},
     {id:'test-plant',status:'paid',stripe_livemode:false,scientific_name:'Never display sandbox',plant_size:'14cm',quantity:1,total_cents:2200}
   );
+  T.plant_cart_orders.push(
+    {id:'paid-cart',status:'paid',stripe_livemode:true,line_items:[
+      {scientific_name:'Acacia acinacea',plant_size:'tubestock',quantity:2},
+      {scientific_name:'Dianella revoluta <test>',plant_size:'tubestock',quantity:3}
+    ],total_cents:3595,fulfilment:'post',paid_at:'2026-12-09T01:00:00Z'},
+    {id:'pending-cart',status:'pending',stripe_livemode:true,line_items:[{scientific_name:'Never pending cart'}],total_cents:1395},
+    {id:'sandbox-cart',status:'paid',stripe_livemode:false,line_items:[{scientific_name:'Never sandbox cart'}],total_cents:1395}
+  );
   await wait(300);
   d.querySelector('[data-studio="mont-albert"]').click(); await wait(30);
   d.querySelector('[data-view="stock"]').click(); await wait(30);
@@ -102,15 +111,29 @@ function selectSize(prefix,size) { const el=d.getElementById(prefix+'Size');el.v
   assert.match(preorders.textContent,/1 Example Street/);assert.match(preorders.textContent,/Example <Buyer>/);
   assert.doesNotMatch(preorders.textContent,/Never display pending/);assert.equal(preorders.querySelector('Buyer'),null);
   assert.doesNotMatch(preorders.textContent,/Never display sandbox/);
+  assert.match(preorders.textContent,/Acacia acinacea/);
+  assert.match(preorders.textContent,/Dianella revoluta <test>/);
+  assert.equal(preorders.querySelector('test'),null,'Cart botanical names are escaped');
+  assert.match(preorders.textContent,/\$35\.95/,'Multi-line total includes postage once');
+  assert.doesNotMatch(preorders.textContent,/Never pending cart|Never sandbox cart/);
+  assert.match(preorders.querySelector('.mv').textContent,/Acacia acinacea/,'Newest order appears first across both tables');
   assert.equal(T.sales.length,0,'Reading online orders creates no Counter sales');
   T.plant_online_orders.push({id:'second-paid',status:'paid',stripe_livemode:true,scientific_name:'Bulbine bulbosa',plant_size:'14cm',quantity:1,total_cents:2200,fulfilment:'pickup',pickup_studio:'hawthorn',customer_name:'Collection Buyer'});
   d.getElementById('refreshPlantOrders').click();await wait(30);
   assert.match(d.getElementById('onlinePlantOrders').textContent,/Bulbine bulbosa/);
   assert.match(d.getElementById('onlinePlantOrders').textContent,/140 Auburn Road/);
+  failures.add('plant_cart_orders');
+  d.getElementById('refreshPlantOrders').click();await wait(30);
+  assert.match(d.getElementById('onlinePlantOrders').textContent,/Some online preorders could not load/,'Other table success does not hide a cart load error');
+  assert.match(d.getElementById('onlinePlantOrders').textContent,/Acacia acinacea/,'Failure preserves the previous cart snapshot');
+  failures.clear();
+  d.getElementById('refreshPlantOrders').click();await wait(30);
+  assert.doesNotMatch(d.getElementById('onlinePlantOrders').textContent,/could not load/,'Successful refresh clears both errors');
+
   assert.equal(W.GS_PLANT_SPECIES.plants.length,340);
   assert.equal(new Set(W.GS_PLANT_SPECIES.plants.map(p=>p.scientificName)).size,340);
   assert.equal(W.GS_PLANT_SPECIES.pricesIncludeGst,true);
-  assert.equal(W.GS_PLANT_SPECIES.formats[0].postage,18.65);
+  assert.equal(W.GS_PLANT_SPECIES.formats[0].postage,13.95);
   assert.match(d.getElementById('nSize').textContent,/\$4\.40 incl\. GST/);
   assert.match(d.getElementById('nPlantPicker').textContent,/\$22\.00 incl\. GST/);
   const scientificName='Arthropodium strictum';
