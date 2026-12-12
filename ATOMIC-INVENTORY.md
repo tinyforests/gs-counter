@@ -65,6 +65,13 @@ Both automatic retries and a later user retry reuse it after lost responses. Boo
 reconciles pending adjustments, and the receive/remove actions retry an unresolved
 operation before offering a new one. This also preserves the original null
 expected count when an opening count was committed but its response was lost.
+Resolved SDK errors with HTTP 5xx, 408 or status 0, and malformed successful
+responses, are also uncertain. Atomic calls disable the SDK's internal retries
+where supported, so the adapter observes each of its two attempts. An auth
+denial after an uncertain attempt or reload cannot discard the saved operation;
+sign in again and retry that same operation. Only a confirmed successful replay
+clears an existing pending record; a definitive first-attempt rejection clears
+a newly created record. Do not clear device storage to bypass uncertainty.
 
 ## Web reservations
 
@@ -154,5 +161,6 @@ stocktake conflicts, unknown-stock semantics, privilege enforcement and denied
 non-stewards. The UI test simulates a lost response after a committed sale and
 verifies one sale plus an identical retry. Focused tests also lose both mutation
 responses, retry after the displayed count changes, reload during an unknown
-opening count, and exercise the complete prepayment hold lifecycle. PGlite is a single-session test engine;
+opening count, retain an operation through resolved HTTP errors and later auth
+denials, and exercise the complete prepayment hold lifecycle. PGlite is a single-session test engine;
 a hosted multi-session contention test remains a prelaunch requirement.

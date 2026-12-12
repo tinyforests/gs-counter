@@ -195,18 +195,33 @@
   }
 
   async function atomicRpc(name, args, tables){
-    let data;
+    let data, uncertain=false;
     for (let attempt=0; attempt<2; attempt++) {
       try {
         let result;
-        try { result = await sb.rpc(name, args); }
-        catch(error) { const uncertain = new Error(String(error.message || error)); uncertain.code="unavailable"; throw uncertain; }
-        if (result.error) throw mkErr(result.error);
+        try {
+          const request=sb.rpc(name, args);
+          // Keep every attempt visible here: a hidden SDK retry could replace
+          // an ambiguous response with an auth error after the write committed.
+          result=await (typeof request.retry === "function" ? request.retry(false) : request);
+        }
+        catch(error) { const e = new Error(String(error?.message || error)); e.code="unavailable"; throw e; }
+        const status=result?.status;
+        const ambiguous=!result || status===0 || status===408 || (status>=500 && status<600)
+          || (result.error && status>=200 && status<300);
+        if (result?.error || ambiguous) {
+          const e=mkErr(result?.error || "The operation response could not be confirmed");
+          if(ambiguous)e.code="unavailable";
+          throw e;
+        }
         data = result.data; break;
       } catch(error) {
         const e = error && error.code ? error : mkErr(error);
+        if(e.code === "unavailable")uncertain=true;
         // Reuse the operation ID after an ambiguous transport failure.
         if (e.code === "unavailable" && attempt === 0) continue;
+        // A later denial cannot establish whether the earlier attempt committed.
+        if(uncertain)e.code="unavailable";
         throw e;
       }
     }
@@ -234,6 +249,9 @@
       const result=await atomicRpc("counter_adjust_stock",pendingStock[key].args,["items","movements"]);
       delete pendingStock[key]; try{savePendingStock();}catch(e){console.warn("Saved stock; pending marker could not be cleared",e);} return result;
     } catch(e) {
+      // Existing persisted operations may already have committed, including if
+      // this browser reloaded before seeing a reply. Keep their ID until success.
+      if(prior)e.code="unavailable";
       if(e.code!=="unavailable") {delete pendingStock[key];savePendingStock();}
       throw e;
     }
