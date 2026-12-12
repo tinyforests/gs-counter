@@ -54,7 +54,7 @@ function from(table){
   return q;
 }
 let authCb=null;
-const sbClient={from,
+const sbClient={from, rpc:require("./atomic-rpc-stub")(T,listeners),
   channel(){const ch={on(ev,cfg,fn){listeners.push(t=>{if(t===cfg.table)fn();});return ch;},subscribe(){return ch;}};return ch;},
   auth:{getSession:async()=>({data:{session:{user:{id:'u-1',email:'michele@gardenerandson.com'}}}}),
         onAuthStateChange:cb=>{authCb=cb;}, signInWithOtp:async()=>({error:null}), signOut:async()=>({error:null})}};

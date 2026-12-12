@@ -226,6 +226,7 @@ label.field span,.stats span{font-family:var(--mono);font-size:11px;text-transfo
       <button class="chip" data-view="sale" aria-pressed="true">New sale</button>
       <button class="chip" data-view="log">Sales</button>
       <button class="chip" data-view="stock">Stock</button>
+      <button class="chip" data-view="orders">Store orders</button>
     </nav>
   </header>
   <div class="studio-line" id="studioLine"></div>
@@ -240,10 +241,15 @@ label.field span,.stats span{font-family:var(--mono);font-size:11px;text-transfo
   .plant-picker-results{display:grid;gap:6px;max-height:280px;overflow:auto}
   .plant-picker-results .btn{text-align:left;justify-content:flex-start;font-size:14px}
   .field select.small{width:100%;min-height:48px;padding:12px;background:var(--panel);color:var(--ink);border:0;border-bottom:1px solid var(--ink);border-radius:0;font:inherit}
+  #orderHoldReason{width:100%;min-height:96px;padding:12px;background:var(--panel);color:var(--ink);border:1px solid var(--line);font:inherit;resize:vertical}
+  .store-order,#storeFulfilmentForm{background:var(--panel);border-left-color:var(--brass);overflow-wrap:anywhere}
+  .store-order h2,#storeFulfilmentForm h2{font-size:25px;margin-top:0}
+  .store-order address{font-style:normal;margin-top:16px}
+  .store-order p{margin:12px 0}
 </style>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
 <script src="config.js"></script>
-<script src="backend.js?v=8081cc216204"></script>
+<script src="backend.js?v=2002aa78444f"></script>
 <script src="plant-species.js"></script>
 <script src="plant-picker.js"></script>
 <script>
@@ -280,6 +286,8 @@ window.addEventListener("error", e => {
     studio: loadLocal("gs-studio"),
     items: [], sales: [], moves: [], customers: [], history: [], visits: [], notes: [],
     onlinePlantOrders: [], onlineCartOrders: [], onlineOrdersErrors: {},
+    storeOrders: [], storeOrderFilter: "attention", storeOrdersLoading: false, storeOrdersError: "",
+    storeOrdersAt: null, storeOrderEdit: null, storeOrderSaving: false,
     noteDraft: "", noteKind: "note", signup: { name: "", email: "" }, busy: false,
     draft: freshDraft(),
     logFilter: "today", stockMode: null, counts: {}, scan: "",
@@ -287,15 +295,16 @@ window.addEventListener("error", e => {
     saving: false,
   };
 
-  function freshDraft(){ return { name: "", phone: "", email: "", lines: [], method: null, note: "" }; }
+  function freshDraft(){ return { saleId: null, submittedAt: null, checkoutStatus:null, name: "", phone: "", email: "", lines: [], method: null, note: "" }; }
   function loadLocal(k){ try { return localStorage.getItem(k); } catch(e){ return null; } }
   function saveLocal(k,v){ try { localStorage.setItem(k,v); } catch(e){} }
   const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
   const money = n => "$" + (Math.round((Number(n)||0)*100)/100).toLocaleString("en-AU",{minimumFractionDigits: Number(n)%1 ? 2 : 0, maximumFractionDigits:2});
   const studioName = id => (ALL_STUDIOS.find(s => s.id === id) || {}).name || "—";
-  const methodLabel = id => (METHODS.find(m => m.id === id) || {}).label || id;
+  const methodLabel = id => id === "square-online" ? "Square online" : (METHODS.find(m => m.id === id) || {}).label || id;
   const total = lines => lines.reduce((a,l) => a + l.price * l.qty, 0);
   function toast(msg){ $toast.textContent = msg; $toast.classList.remove("hidden"); clearTimeout(toast.t); toast.t = setTimeout(()=> $toast.classList.add("hidden"), 2600); }
+  window.addEventListener("gs-cache-stale",()=>toast("Saved. Refresh to see the latest counts before your next sale."));
   const dayKey = d => { const x = new Date(d); return x.getFullYear()+"-"+String(x.getMonth()+1).padStart(2,"0")+"-"+String(x.getDate()).padStart(2,"0"); };
 
   /* ---------- SKU ---------- */
@@ -497,22 +506,11 @@ window.addEventListener("error", e => {
   const isLow = item => { const n = onHand(item); return n !== null && n <= (Number(item.lowAt) || 0); };
   const lowItems = () => S.items.filter(isLow);
 
-  async function setStock(itemId, studio, n, extra){
-    await S.db.doc("items/" + itemId).update(Object.assign({ stock: { [studio]: n } }, extra || {}));
+  function stockError(error){
+    return error && error.code === "conflict" ? error.message : "Couldn't confirm this stock change. Refresh and check the count before repeating it.";
   }
-  // dir 1 = sold (out), -1 = restored (back in)
-  async function moveStockForSale(sale, dir){
-    for (const l of (sale.lines || [])) {
-      if (!l.itemId) continue;
-      const it = S.items.find(i => i.id === l.itemId);
-      const cur = onHand(it, sale.studio);
-      if (cur === null) continue;
-      try { await setStock(l.itemId, sale.studio, Math.round((cur - dir * l.qty) * 100) / 100); } catch(e){ console.warn(e); }
-    }
-  }
-  async function logMovement(doc){
-    try { await S.db.collection("movements").add(Object.assign({ at: Date.now(), studio: S.studio, by: S.uid || null }, doc)); }
-    catch(e){ console.warn(e); }
+  async function setStock(itemId, studio, n, expected, note){
+    return S.db.adjustStock(crypto.randomUUID(), itemId, studio, "count", n, expected, note || "edited by hand");
   }
 
   /* ---------- capabilities ---------- */
@@ -530,6 +528,7 @@ window.addEventListener("error", e => {
     }
     if (!db) { S.dbFailed = true; render(); return; }
     S.db = db;
+    try {await db.reconcileStockChanges();}catch(e){toast("A stock change is awaiting confirmation. Retry it before making another adjustment to that item.");}
     db.collection("items").onSnapshot(snap => {
       const all = snap.docs.map(d => ({ id: d.id, ...d.data() }));
       S.usedNumbers = all.map(i => parseInt(i.sku,10)).filter(n => n > 0);
@@ -565,6 +564,13 @@ window.addEventListener("error", e => {
       S.sales = snap.docs.map(d => ({ id: d.id, ...d.data() }));
       S.dbReady = true; safeRender();
     }, err => { console.warn(err); });
+    try {
+      await refreshCheckouts();
+      const saved=loadLocal("gs-checkout-id");
+      if(saved){const checkout=await db.getCheckout(saved);if(checkout)resumeCheckout(checkout);}
+      else safeRender();
+    } catch(e){console.warn("Pending checkouts could not be loaded",e);}
+    if(S.view==="orders")refreshStoreOrders();
   }
 
   // live data never wipes what a steward is typing
@@ -589,7 +595,7 @@ window.addEventListener("error", e => {
     const typing = (S.studio && S.view === "sale" && (S.step === 1 || S.step === 3))
       || offList
       || (S.view === "stock" && (S.stockMode === "count" || S.editItem))
-      || S.view === "note" || S.view === "newsletter";
+      || S.view === "note" || S.view === "newsletter" || (S.view === "orders" && S.storeOrderEdit);
     if (typing) renderChrome(); else render();
   }
 
@@ -597,13 +603,14 @@ window.addEventListener("error", e => {
   $nav.addEventListener("click", e => {
     const b = e.target.closest("[data-view]"); if (!b) return;
     S.view = b.dataset.view;
+    if (S.view === "orders") { refreshStoreOrders(); return; }
     if (S.view === "sale" && S.step === 4) { S.step = 0; S.draft = freshDraft(); }
     render();
   });
 
   function renderChrome(){
     // tables want the width; the sale flow reads better without it
-    document.querySelector(".wrap").classList.toggle("wide", S.view === "stock" || S.view === "log");
+    document.querySelector(".wrap").classList.toggle("wide", S.view === "stock" || S.view === "log" || S.view === "orders");
     [...$nav.children].forEach(b => b.setAttribute("aria-pressed", String(b.dataset.view === S.view)));
     if (S.studio) {
       const today = S.sales.filter(s => !s.voided && s.studio === S.studio && dayKey(s.createdAt) === dayKey(Date.now()));
@@ -632,6 +639,7 @@ window.addEventListener("error", e => {
     if (!S.studio) return renderStudioPick();
     if (S.view === "log") return renderLog();
     if (S.view === "stock" || S.view === "settings") return renderStock();
+    if (S.view === "orders") return renderStoreOrders();
     if (S.view === "note") return renderNote();
     if (S.view === "newsletter") return renderNewsletter();
     return renderSale();
@@ -648,6 +656,126 @@ window.addEventListener("error", e => {
     $app.querySelectorAll("[data-studio]").forEach(b => b.onclick = () => {
       S.studio = b.dataset.studio; saveLocal("gs-studio", S.studio); render();
     });
+  }
+
+  /* ---------- paid store orders: steward-only RPCs, no direct order writes ---------- */
+  const fulfilmentLabel = state => ({unfulfilled:"To prepare",ready_for_pickup:"Ready for collection",collected:"Collected",dispatched:"Dispatched"}[state] || "Status to check");
+  const holdKnown = order => typeof order.fulfilment_hold === "boolean" && Number.isSafeInteger(order.fulfilment_hold_version) && order.fulfilment_hold_version >= 0;
+  const holdEligible = order => order.status === "paid" && ["unfulfilled","ready_for_pickup"].includes(order.fulfilment_status) && holdKnown(order);
+  const orderChangeLabel = edit => edit.kind === "hold" ? (edit.hold ? "Hold fulfilment" : "Resume fulfilment") : fulfilmentLabel(edit.state);
+  let storeOrderRequest=0;
+  async function refreshStoreOrders(){
+    if(!S.db || !S.canWrite || S.storeOrderSaving) { if(S.view==="orders") render(); return; }
+    const request=++storeOrderRequest;
+    S.storeOrdersLoading=true; S.storeOrdersError="";
+    if(S.view==="orders") render();
+    try{
+      const rows=await S.db.listStoreOrders(S.storeOrderFilter);
+      if(request!==storeOrderRequest)return;
+      S.storeOrders=rows; S.storeOrdersAt=Date.now();
+      const edit=S.storeOrderEdit, latest=edit && rows.find(o=>o.id===edit.orderId);
+      if(edit && (!latest || latest.status!=="paid" || latest.fulfilment_status!==edit.expected || latest.fulfilment_hold!==edit.expectedHold || latest.fulfilment_hold_version!==edit.expectedHoldVersion)){
+        S.storeOrderEdit=null;
+        S.storeOrderNotice="The order changed or is no longer in this view. Check its latest status before acting.";
+      }
+    }catch(e){
+      if(request!==storeOrderRequest)return;
+      S.storeOrdersError="Store orders could not be refreshed. Check the connection and try again before preparing an order.";
+    }finally{
+      if(request===storeOrderRequest){S.storeOrdersLoading=false;if(S.view==="orders")render();}
+    }
+  }
+  function storeOrderCard(order){
+    const customer=order.customer||{}, address=customer.address||{};
+    const paid=order.status==="paid", state=order.fulfilment_status, held=order.fulfilment_hold===true;
+    const actions=paid && holdKnown(order) && !held ? (order.fulfilment==="pickup" ? (state==="unfulfilled" ? [["ready_for_pickup","Mark ready for collection"]] : state==="ready_for_pickup" ? [["collected","Mark collected"]] : []) : (order.fulfilment==="shipping" && state==="unfulfilled" ? [["dispatched","Mark dispatched"]] : [])) : [];
+    const locked=S.storeOrderEdit||S.storeOrdersLoading||S.storeOrdersError;
+    const holdEvents=Array.isArray(order.fulfilment_hold_events)?order.fulfilment_hold_events:[];
+    const shipping=[address.line1,address.line2,[address.city,address.state,address.postcode].filter(Boolean).join(" "),address.country].filter(Boolean);
+    const when=new Date(order.created_at).toLocaleString("en-AU",{dateStyle:"medium",timeStyle:"short"});
+    const payment=paid ? "Paid" : order.status==="failed" ? "Payment failed" : "Payment confirmation needed";
+    return `<article class="banner store-order" data-order="${esc(order.id)}">
+      <h2>${esc(customer.name||"Store customer")} · ${order.fulfilment==="shipping"?"Postage":"Auburn collection"}</h2>
+      <p class="note">${esc(when)}<br>Order ${esc(order.id)}</p>
+      <p><strong>${payment}${paid?" · "+fulfilmentLabel(state):""}</strong> · ${money(Number(order.total_cents)/100)} AUD</p>
+      ${held?`<div class="note"><strong>Fulfilment on hold — do not hand over or post.</strong><p>${esc(order.hold_reason||"Reason unavailable; check with Tyson.")}</p><p>Held by ${esc(order.held_by||"a studio steward")}${order.held_at?` · ${esc(new Date(order.held_at).toLocaleString("en-AU",{dateStyle:"medium",timeStyle:"short"}))}`:""}</p></div>`:""}
+      ${paid&&!holdKnown(order)?'<p class="note">Fulfilment controls are unavailable until the order system is updated. Refresh or check with Tyson.</p>':""}
+      ${!paid ? `<p class="note">${order.status==="failed"?"Do not fulfil this order.":"Do not hand over or post these items yet. Check the payment with Tyson before taking any action."}${order.payment_id?`<br>Square payment reference: ${esc(order.payment_id)}`:""}</p>`:""}
+      <ul>${(Array.isArray(order.lines)?order.lines:[]).map(line=>`<li>${esc(line.qty)} × ${esc(line.name)} · ${money(Number(line.price)*Number(line.qty))}</li>`).join("")}</ul>
+      <p class="note">Postage ${money(Number(order.shipping_cents)/100)}</p>
+      <p>${esc(customer.email||"")}${customer.phone?`<br>${esc(customer.phone)}`:""}</p>
+      ${order.fulfilment==="shipping"?`<address>${shipping.map(esc).join("<br>")}</address>`:"<p class=\"note\">Collection by arrangement from 140 Auburn Road, Hawthorn.</p>"}
+      ${order.tracking_reference?`<p>Tracking: ${esc(order.tracking_reference)}</p>`:""}
+      ${holdEvents.length?`<details><summary>Fulfilment hold history</summary><ul>${holdEvents.map(entry=>`<li>${entry.hold?"Held":"Resumed"} · ${esc(entry.actor_email||"Studio steward")}${entry.created_at?` · ${esc(new Date(entry.created_at).toLocaleString("en-AU",{dateStyle:"medium",timeStyle:"short"}))}`:""}<br>${esc(entry.reason)}</li>`).join("")}</ul></details>`:""}
+      <div class="actions">${actions.map(([next,label])=>`<button class="btn" data-order-action="${next}" data-order-id="${esc(order.id)}" ${locked?"disabled":""}>${label}</button>`).join("")}${holdEligible(order)?`<button class="btn ghost" data-order-hold="${held?"resume":"hold"}" data-order-id="${esc(order.id)}" ${locked?"disabled":""}>${held?"Resume fulfilment":"Hold fulfilment"}</button>`:""}</div>
+    </article>`;
+  }
+  function renderStoreOrders(){
+    if(!S.canWrite){$app.innerHTML='<h1>Store orders</h1><p class="lede">Sign in with an authorised studio account to view store orders.</p>';return;}
+    const edit=S.storeOrderEdit, saving=S.storeOrderSaving;
+    const confirmText=edit && (edit.kind==="hold" ? (edit.hold ? "Hold this order before handling a refund or cancellation in Square. Wait until the saved hold is visible below before continuing." : "Resume only after checking any refund or cancellation. This allows staff to prepare, hand over or post the order again.") : ({ready_for_pickup:"Confirm the items are set aside and ready for collection. Contact the customer separately to arrange collection.",collected:"Confirm the customer has collected the complete order.",dispatched:"Confirm the complete parcel has been handed over for delivery."}[edit.state]));
+    $app.innerHTML=`<h1>Store orders</h1><p class="lede">Prepare paid orders for Auburn collection or postage.</p>
+      <div class="actions"><label class="field">Show <select id="storeOrderFilter" class="small" ${edit||saving||S.storeOrdersLoading?"disabled":""}>
+        <option value="attention" ${S.storeOrderFilter==="attention"?"selected":""}>Needs attention</option><option value="paid" ${S.storeOrderFilter==="paid"?"selected":""}>Paid orders</option><option value="all" ${S.storeOrderFilter==="all"?"selected":""}>All orders</option></select></label>
+        <button class="btn ghost" id="refreshStoreOrders" ${saving||S.storeOrdersLoading?"disabled":""}>Refresh orders</button></div>
+      <p class="note">Up to 100 orders, oldest first.${S.storeOrdersAt?` Updated ${esc(new Date(S.storeOrdersAt).toLocaleTimeString("en-AU",{hour:"numeric",minute:"2-digit"}))}.`:""} Plant preorders are listed separately under Stock.</p>
+      <p role="status" id="storeOrdersStatus">${esc(S.storeOrdersError || (S.storeOrdersLoading?"Refreshing orders…":S.storeOrderNotice||""))}</p>
+      ${edit?`<form class="banner" id="storeFulfilmentForm"><h2>${orderChangeLabel(edit)}</h2><p>Order ${esc(edit.orderId)}</p><p>${confirmText}</p>
+        ${edit.kind==="hold"?`<label class="field">Reason (required)<textarea id="orderHoldReason" required maxlength="1000" rows="3" ${edit.uncertain||saving?"disabled":""}>${esc(edit.reason)}</textarea></label>`:edit.state==="dispatched"?`<label class="field">Tracking reference (optional)<input id="orderTracking" maxlength="200" value="${esc(edit.tracking)}" ${edit.uncertain||saving?"disabled":""}></label>`:""}
+        ${edit.error?`<p role="alert">${esc(edit.error)}</p>`:""}
+        <p class="note">This records the ${edit.kind==="hold"?"hold decision and steward":"order status"}. It does not send an email, charge, refund or change stock.</p>
+        <div class="actions"><button class="btn" type="submit" ${saving?"disabled":""}>${saving?"Saving…":edit.uncertain?"Retry saved update":"Confirm "+orderChangeLabel(edit).toLowerCase()}</button>${!edit.uncertain?`<button class="btn ghost" id="cancelOrderUpdate" type="button" ${saving?"disabled":""}>Cancel</button>`:""}</div></form>`:""}
+      ${S.storeOrdersError?"":S.storeOrders.map(storeOrderCard).join("")}
+      ${!S.storeOrdersLoading&&!S.storeOrdersError&&!S.storeOrders.length?'<p class="empty">No orders in this view.</p>':""}`;
+    document.getElementById("refreshStoreOrders").onclick=refreshStoreOrders;
+    document.getElementById("storeOrderFilter").onchange=e=>{S.storeOrderFilter=e.target.value;S.storeOrderNotice="";refreshStoreOrders();};
+    $app.querySelectorAll("[data-order-action]").forEach(button=>button.onclick=()=>{
+      if(S.storeOrderEdit||S.storeOrdersLoading||S.storeOrdersError)return;
+      const order=S.storeOrders.find(o=>o.id===button.dataset.orderId);
+      if(!order||order.status!=="paid"||!holdKnown(order)||order.fulfilment_hold)return;
+      S.storeOrderEdit={kind:"fulfilment",operationId:crypto.randomUUID(),orderId:order.id,expected:order.fulfilment_status,expectedHold:order.fulfilment_hold,expectedHoldVersion:order.fulfilment_hold_version,state:button.dataset.orderAction,tracking:"",uncertain:false};
+      S.storeOrderNotice="";render();document.getElementById("storeFulfilmentForm").querySelector("input,textarea,button").focus();
+    });
+    $app.querySelectorAll("[data-order-hold]").forEach(button=>button.onclick=()=>{
+      if(S.storeOrderEdit||S.storeOrdersLoading||S.storeOrdersError)return;
+      const order=S.storeOrders.find(o=>o.id===button.dataset.orderId);
+      if(!order||!holdEligible(order))return;
+      S.storeOrderEdit={kind:"hold",operationId:crypto.randomUUID(),orderId:order.id,expected:order.fulfilment_status,expectedHold:order.fulfilment_hold,expectedHoldVersion:order.fulfilment_hold_version,hold:!order.fulfilment_hold,reason:"",uncertain:false};
+      S.storeOrderNotice="";render();document.getElementById("orderHoldReason").focus();
+    });
+    if(edit){
+      const input=document.getElementById("orderTracking");if(input)input.oninput=()=>{edit.tracking=input.value;};
+      const reason=document.getElementById("orderHoldReason");if(reason)reason.oninput=()=>{edit.reason=reason.value;};
+      const cancel=document.getElementById("cancelOrderUpdate");if(cancel)cancel.onclick=()=>{S.storeOrderEdit=null;render();};
+      document.getElementById("storeFulfilmentForm").onsubmit=saveStoreFulfilment;
+    }
+  }
+  async function saveStoreFulfilment(event){
+    event.preventDefault();
+    if(!S.canWrite||S.storeOrderSaving||!S.storeOrderEdit)return;
+    const edit=S.storeOrderEdit;
+    if(edit.kind==="hold"){
+      if(!edit.uncertain)edit.reason=edit.reason.trim();
+      if(!edit.reason||edit.reason.length>1000){edit.error="Enter a reason of 1–1000 characters.";render();document.getElementById("orderHoldReason").focus();return;}
+    }
+    S.storeOrderSaving=true;edit.error="";render();
+    try{
+      const result=await (edit.kind==="hold"?S.db.setStoreFulfilmentHold(edit):S.db.setStoreFulfilment(edit));
+      if(!result || result.order_id!==edit.orderId || (edit.kind==="hold" ? typeof result.fulfilment_hold!=="boolean" || !Number.isSafeInteger(result.fulfilment_hold_version) || result.fulfilment_hold_version<0 : !["ready_for_pickup","collected","dispatched"].includes(result.fulfilment_status))){
+        const error=new Error("The saved status could not be confirmed.");error.code="unavailable";throw error;
+      }
+      S.storeOrderEdit=null;S.storeOrderNotice=edit.kind==="hold" ? (result.fulfilment_hold!==edit.hold?"The hold changed after your update. Check the refreshed status before acting.":edit.hold?"Fulfilment hold saved. Check the hold below before handling a refund or cancellation in Square.":"Fulfilment resumed. No payment or stock change was made.") : "Order status saved. No customer email has been sent.";
+    }catch(error){
+      if(error.code==="unavailable"){
+        edit.uncertain=true;edit.error="The update may have saved. Retry this same update or refresh to check the latest status.";
+      }else{
+        S.storeOrderEdit=null;S.storeOrderNotice="The order could not be updated. Check its refreshed status before trying again.";
+      }
+    }finally{
+      S.storeOrderSaving=false;
+      if(!S.storeOrderEdit)await refreshStoreOrders();
+      else if(S.view==="orders")render();
+    }
   }
 
   function stepBar(n){ return `<div class="steps">${[0,1,2,3].map(i=>`<span class="${i<=n?"on":""}"></span>`).join("")}</div>`; }
@@ -691,6 +819,7 @@ window.addEventListener("error", e => {
     $app.innerHTML = `
       ${stepBar(0)}
       <h1>Who's buying?</h1>
+      ${(S.pendingCheckouts||[]).length ? `<details class="custom"><summary>Unfinished checkouts (${S.pendingCheckouts.length})</summary>${S.pendingCheckouts.map(c=>`<button class="btn ghost" data-resume-checkout="${esc(c.id)}">${esc(c.payload.customerName||"Customer")} · ${money(c.payload.total)} · ${c.status==="payment_pending" ? "check payment" : "reserved"}</button>`).join("")}</details>` : ""}
       <p class="lede">Ask for their name. Anyone who's bought before will come up as you type.</p>
       <label class="field"><span>Customer name</span>
         <input class="big" id="name" autocomplete="off" value="${esc(d.name)}" placeholder="First and last name"></label>
@@ -699,6 +828,9 @@ window.addEventListener("error", e => {
         <button class="btn wide" id="next" ${d.name.trim()?"":"disabled"}>Next</button>
       </div>
       ${dayStrip()}`;
+    $app.querySelectorAll("[data-resume-checkout]").forEach(b=>b.onclick=async()=>{
+      try{resumeCheckout(await S.db.getCheckout(b.dataset.resumeCheckout));}catch(e){toast("Couldn't resume this checkout.");}
+    });
     const $n = document.getElementById("name"), $next = document.getElementById("next"), $sg = document.getElementById("suggest");
     const drawSuggest = () => {
       const known = knownCustomers();
@@ -835,7 +967,7 @@ window.addEventListener("error", e => {
       </div>` : ""}
       <div class="actions">
         <button class="btn ghost" id="back">Back</button>
-        <button class="btn" id="next" ${d.lines.length?"":"disabled"}>Take payment · ${money(t)}</button>
+        <button class="btn" id="next" ${d.lines.length?"":"disabled"}>Reserve items · ${money(t)}</button>
       </div>`;
     $app.querySelectorAll(".item").forEach(b => b.onclick = () => {
       const it = S.items.find(i => i.id === b.dataset.id); if (!it) return;
@@ -884,7 +1016,7 @@ window.addEventListener("error", e => {
     };
     if (window.GSPlantPicker) window.GSPlantPicker.mount(document.getElementById('cPlantPicker'), 'c');
     document.getElementById("back").onclick = () => { S.step = 1; render(); };
-    document.getElementById("next").onclick = () => { S.step = 3; render(); };
+    document.getElementById("next").onclick = prepareCheckout;
   }
 
   function stepPay(){
@@ -899,52 +1031,107 @@ window.addEventListener("error", e => {
         <div class="meta" style="margin-top:6px">${d.lines.map(l => `${esc(l.name)}${l.qty>1?" ×"+l.qty:""}`).join(", ")}</div>
       </div>
       <div class="pay">
-        ${METHODS.map(m => `<button data-m="${m.id}" aria-pressed="${d.method===m.id}">${m.label}<small>${m.sub}</small></button>`).join("")}
+        ${METHODS.map(m => `<button data-m="${m.id}" aria-pressed="${d.method===m.id}" ${S.saving || d.checkoutStatus === "payment_pending" ? "disabled" : ""}>${m.label}<small>Start ${m.sub.toLowerCase()}</small></button>`).join("")}
       </div>
+      <p class="note">${d.checkoutStatus === "payment_pending" ? "Items stay reserved. Check whether this payment has already been taken on the reader or bank. Record an approved payment; only take payment if none was made. Leave uncertain payments pending." : "Items are reserved. Choose a payment method before taking payment."}</p>
       <label class="field" style="margin-top:18px"><span>Note (optional): what they asked about, anything worth knowing</span>
         <input class="small" id="note" value="${esc(d.note)}" placeholder="e.g. Asked about a front garden design"></label>
       <div class="actions">
-        <button class="btn ghost" id="back">Back</button>
+        <button class="btn ghost" id="back" ${S.saving ? "disabled" : ""}>${d.checkoutStatus === "payment_pending" ? "No payment taken — reconcile" : "Cancel reservation"}</button>
         <button class="btn" id="finish" ${d.method && !S.saving && S.canWrite ?"":"disabled"}>${S.saving ? "Recording…" : "Record sale"}</button>
       </div>
       ${S.canWrite ? "" : `<p class="note">You can view the sales book but not record sales. Ask Tyson for interact access.</p>`}`;
-    $app.querySelectorAll("[data-m]").forEach(b => b.onclick = () => { d.method = b.dataset.m; render(); });
+    $app.querySelectorAll("[data-m]").forEach(b => b.onclick = () => startPayment(b.dataset.m));
     const $note = document.getElementById("note"); $note.oninput = () => d.note = $note.value;
-    document.getElementById("back").onclick = () => { S.step = 2; render(); };
+    document.getElementById("back").onclick = cancelCheckout;
     document.getElementById("finish").onclick = finish;
   }
 
-  async function finish(){
-    const d = S.draft;
-    if (!S.db || S.saving || !d.method || !d.lines.length) return;
-    S.saving = true; render();
-    const now = Date.now();
-    const doc = {
+  function draftSale(){
+    const d=S.draft;
+    const now = d.submittedAt || (d.submittedAt = Date.now());
+    d.saleId = d.saleId || crypto.randomUUID();
+    return {
       createdAt: now, day: dayKey(now), studio: S.studio,
       customerName: d.name.trim() || "Walk-in", phone: d.phone.trim(), email: d.email.trim(),
       lines: d.lines.map(l => ({ itemId: l.itemId, name: l.name, price: l.price, qty: l.qty,
+        ...(!l.itemId ? { manual:true } : {}),
+        ...(l.priceOverride ? { priceOverride:true, overrideReason:l.overrideReason } : {}),
         ...(l.scientificName ? { scientificName: l.scientificName, plantSize: l.plantSize } : {}) })),
       itemCount: d.lines.reduce((a,l)=>a+l.qty,0),
       total: Math.round(total(d.lines)*100)/100,
       method: d.method, note: d.note.trim(), stewardId: S.uid || null, stewardEmail: S.stewardEmail || null, voided: false,
     };
-    const ref = S.db.collection("sales").doc();
-    let ok = false;
+  }
+  async function refreshCheckouts(){
+    S.pendingCheckouts=await S.db.pendingCheckouts();
+  }
+  function resumeCheckout(checkout){
+    if(checkout.status === "committed") {
+      S.lastSale=checkout.sale; S.step=4; S.view="sale"; saveLocal("gs-checkout-id",""); render(); return;
+    }
+    if(checkout.status === "cancelled") {saveLocal("gs-checkout-id",""); return;}
+    const p=checkout.payload;
+    S.draft={...freshDraft(),saleId:checkout.id,name:p.customerName||"",phone:p.phone||"",email:p.email||"",lines:p.lines,
+      method:checkout.method||null,checkoutStatus:checkout.status};
+    saveLocal("gs-checkout-id",checkout.id); S.view="sale";S.step=3;render();
+  }
+  async function prepareCheckout(){
+    if(S.saving)return;S.saving=true;
+    const button=document.getElementById("next");if(button)button.disabled=true;
+    try {
+      const payload=draftSale();
+      // Save the ID before the request so an uncertain hold is recoverable.
+      saveLocal("gs-checkout-id",S.draft.saleId);
+      const held=await S.db.prepareCheckout(S.draft.saleId,payload);
+      S.draft.checkoutStatus=held.status;S.draft.method=held.method||null;S.step=3;
+    } catch(e){toast(e.code === "unavailable" ? "Reservation is uncertain. Refresh to resume it before changing the basket or taking payment." : e.message||"Couldn't reserve these items. Check stock before taking payment.");}
+    finally {S.saving=false;render();}
+  }
+  async function startPayment(method){
+    if(S.saving)return;S.saving=true;render();
+    try {const result=await S.db.startPayment(S.draft.saleId,method);S.draft.checkoutStatus=result.status;S.draft.method=result.method;}
+    catch(e){toast(e.message||"Payment state is uncertain. Resume this checkout before taking payment.");}
+    finally{S.saving=false;render();}
+  }
+  async function cancelCheckout(){
+    if(S.saving)return;
+    const pending=S.draft.checkoutStatus==="payment_pending";
+    let reason="";
+    if(pending){
+      reason=prompt("Check the Square reader or bank first. If no payment was taken, enter what you checked and why this sale is cancelled:","");
+      if(reason===null)return;
+      if(reason.trim().length<10){toast("Record a clear reconciliation reason before releasing the items.");return;}
+      if(!confirm("I have checked: no payment was taken. Release these reserved items?"))return;
+    }
+    S.saving=true;
+    try {await S.db.cancelCheckout(S.draft.saleId,pending,reason);S.draft.saleId=null;S.draft.submittedAt=null;S.draft.checkoutStatus=null;S.draft.method=null;saveLocal("gs-checkout-id","");S.step=2;await refreshCheckouts();}
+    catch(e){toast(e.message||"Could not release this checkout. Its stock remains held.");}
+    finally{S.saving=false;render();}
+  }
+  async function finish(){
+    const d = S.draft;
+    if (!S.db || S.saving || !d.method || !d.lines.length || d.checkoutStatus!=="payment_pending") return;
+    S.saving = true; render();
+    const doc=draftSale();
+    let ok = false, saved;
+    // The same sale ID survives uncertain network responses and repeat taps.
     for (let attempt = 0; attempt < 2 && !ok; attempt++) {
-      try { await ref.set(doc); ok = true; }
+      try { saved = await S.db.recordSale(d.saleId, doc); ok = true; }
       catch(e){
         if (e && e.code === "unavailable" && attempt === 0) { await new Promise(r => setTimeout(r, 600 + Math.random()*600)); continue; }
         if (e && e.code === "invalid_argument") { S.canWrite = false; }
-        toast(e && e.code === "quota_exceeded" ? "The sales book is full. Tell Tyson." : "Couldn't record that sale. Try again.");
+        toast(e && e.code === "conflict" ? e.message : "Couldn't confirm the sale. Retry without changing its details.");
         break;
       }
     }
     S.saving = false;
     if (ok) {
-      S.lastSale = Object.assign({ id: ref.id }, doc);
+      S.lastSale = saved;
       S.step = 4;
-      moveStockForSale(doc, 1);
-      rememberCustomer(doc);
+      saveLocal("gs-checkout-id","");
+      refreshCheckouts().catch(()=>{});
+      rememberCustomer(saved);
     }
     render();
   }
@@ -1112,7 +1299,7 @@ window.addEventListener("error", e => {
     const list = filteredSales(), live = list.filter(s => !s.voided);
     const sum = live.reduce((a,s)=>a+s.total,0);
     const people = new Set(live.filter(s => s.customerName !== "Walk-in").map(s => s.customerName.toLowerCase())).size;
-    const byMethod = METHODS.map(m => [m.label, live.filter(s=>s.method===m.id).reduce((a,s)=>a+s.total,0)]).filter(x=>x[1]);
+    const byMethod = [...new Set(live.map(s=>s.method))].map(id => [methodLabel(id), live.filter(s=>s.method===id).reduce((a,s)=>a+s.total,0)]).filter(x=>x[1]);
     const F = [["today","Today"],["week","7 days"],["month","30 days"],["all","All"]];
     $app.innerHTML = `
       <h2>Sales book</h2>
@@ -1134,7 +1321,7 @@ window.addEventListener("error", e => {
           ${s.note ? `<div class="its" style="color:var(--ink)">“${esc(s.note)}”</div>` : ""}
           <div class="row" style="gap:14px">
             ${s.email && !s.voided ? `<button class="void" style="color:var(--ink-soft)" data-receipt="${esc(s.id)}">Email the receipt</button>` : ""}
-            ${S.canWrite ? `<button class="void" data-void="${esc(s.id)}">${s.voided?"Restore":"Void (mistake / refund)"}</button>` : ""}
+            ${S.canWrite && s.method !== "square-online" ? `<button class="void" data-void="${esc(s.id)}">${s.voided?"Restore":"Void record"}</button>` : ""}
           </div>
         </div>`).join("") : `<div class="empty">No sales in this range yet.</div>`}</div>
       ${S.downloads && list.length ? `<div class="actions"><button class="btn ghost wide" id="csv">Download these as CSV</button></div>` : ""}`;
@@ -1146,10 +1333,12 @@ window.addEventListener("error", e => {
     });
     $app.querySelectorAll("[data-void]").forEach(b => b.onclick = async () => {
       const s = S.sales.find(x => x.id === b.dataset.void); if (!s) return;
-      if (!s.voided && !confirm(`Void ${money(s.total)} from ${s.customerName}?`)) return;
+      if (!s.voided && !confirm(`Void this sales record and restore its tracked stock? This does not refund a card payment. ${money(s.total)} from ${s.customerName}.`)) return;
       const nowVoided = !s.voided;
-      try { await S.db.doc("sales/" + s.id).update({ voided: nowVoided }); await moveStockForSale(s, nowVoided ? -1 : 1); }
-      catch(e){ toast("Couldn't change that sale."); }
+      b.disabled = true;
+      try { await S.db.setSaleVoided(crypto.randomUUID(), s.id, nowVoided, s.voided); }
+      catch(e){ toast(stockError(e)); }
+      finally { b.disabled = false; }
     });
     const $csv = document.getElementById("csv");
     if ($csv) $csv.onclick = async () => {
@@ -1268,7 +1457,7 @@ window.addEventListener("error", e => {
     };
 
     const $sc = document.getElementById("startCount");
-    if ($sc) $sc.onclick = () => { S.counts = {}; S.stockMode = "count"; render(); };
+    if ($sc) $sc.onclick = () => { S.counts = {}; S.countBaseline = Object.fromEntries(S.items.map(i=>[i.id,onHand(i)])); S.stockMode = "count"; render(); };
     const $h = document.getElementById("history");
     if ($h) $h.onclick = () => { S.stockMode = S.stockMode === "history" ? null : "history"; render(); };
 
@@ -1347,7 +1536,7 @@ window.addEventListener("error", e => {
   function itemEditor(i){
     const h = onHand(i);
     return `
-      <div class="item-edit" data-edit="${esc(i.id)}">
+      <div class="item-edit" data-edit="${esc(i.id)}" data-count-baseline="${h === null ? "" : h}">
         <div class="edit-grid">
           <label class="field" style="margin:0"><span>Name</span><input class="small" data-f="name" value="${esc(i.name)}"></label>
           <label class="field" style="margin:0"><span>Tag no.</span><input class="small" data-f="sku" inputmode="numeric" value="${esc(i.sku||"")}"></label>
@@ -1390,20 +1579,19 @@ window.addEventListener("error", e => {
       const patch = { name, price, lowAt, sku: sku || null };
       if (item && item.scientificName) patch.plantSize = plantSize;
       const raw = String(val("onHand") || "").trim();
-      const was = onHand(S.items.find(x => x.id === id));
+      const was = panel.dataset.countBaseline === "" ? null : Number(panel.dataset.countBaseline);
       if (raw !== "") {
-        const n = parseFloat(raw.replace(/[^0-9.]/g,""));
+        const n = Number(raw);
         if (!(n >= 0)) { toast("On hand needs to be a number."); return; }
         if (n !== was) patch.stock = { [S.studio]: n };
       }
       try {
+        const counted = patch.stock && patch.stock[S.studio];
+        delete patch.stock;
+        if (counted !== undefined) await setStock(id, S.studio, counted, was);
         await S.db.doc("items/" + id).update(patch);
-        if (patch.stock) {
-          await logMovement({ type: "adjust", itemId: id, name, qty: (patch.stock[S.studio] - (was ?? 0)),
-            before: was, after: patch.stock[S.studio], note: "edited by hand" });
-        }
         S.editItem = null; toast("Saved."); render();
-      } catch(e){ toast("Couldn't save that."); }
+      } catch(e){ toast(stockError(e)); }
     };
 
     panel.querySelector("[data-remove]").onclick = async () => {
@@ -1429,27 +1617,26 @@ window.addEventListener("error", e => {
   }
 
   async function receive(id){
+    try{const previous=await S.db.retryStockChange(id);if(previous){toast("Previous stock change confirmed. Check the latest count.");return;}}
+    catch(e){toast(stockError(e));return;}
     const it = S.items.find(i => i.id === id); if (!it) return;
-    const raw = prompt(`How many ${it.name} came in?`, "1");
+    const cur = onHand(it);
+    const raw = prompt(cur === null ? `This item is not counted. How many ${it.name} are now on hand in total?` : `How many ${it.name} came in?`, "1");
     if (raw === null) return;
-    const n = parseFloat(String(raw).replace(/[^0-9.\-]/g,""));
-    if (!n) return;
-    const cur = onHand(it) ?? 0;
+    const n = Number(String(raw).trim());
+    if (!Number.isFinite(n) || n <= 0) { toast("Enter a quantity above zero."); return; }
     try {
-      await setStock(id, S.studio, Math.round((cur + n) * 100) / 100);
-      await logMovement({ type: "received", itemId: id, name: it.name, qty: n, before: cur, after: cur + n });
-      toast(`${it.name}: ${cur + n} on hand.`);
-    } catch(e){ console.warn("receive failed", e); toast("Couldn't update that."); }
+      const changed = await S.db.adjustStock(crypto.randomUUID(),id,S.studio,cur === null ? "count" : "delta",n,cur,"received at studio");
+      toast(`${it.name}: ${changed[0].after} on hand.`);
+    } catch(e){ toast(stockError(e)); }
   }
 
   async function adjustOne(id, delta){
-    const it = S.items.find(i => i.id === id); if (!it) return;
-    const cur = onHand(it); if (cur === null) return;
-    const next = Math.round((cur + delta) * 100) / 100;
-    try {
-      await setStock(id, S.studio, next);
-      await logMovement({ type: "adjust", itemId: id, name: it.name, qty: delta, before: cur, after: next, note: "manual" });
-    } catch(e){ toast("Couldn't update that."); }
+    try{const previous=await S.db.retryStockChange(id);if(previous){toast("Previous stock change confirmed. Check the latest count.");return;}}
+    catch(e){toast(stockError(e));return;}
+    const it = S.items.find(i => i.id === id); if (!it || onHand(it) === null) return;
+    try { await S.db.adjustStock(crypto.randomUUID(),id,S.studio,"delta",delta,null,"manual adjustment"); }
+    catch(e){ toast(stockError(e)); }
   }
 
   function renderStocktake(){
@@ -1474,21 +1661,21 @@ window.addEventListener("error", e => {
       for (const i of S.items) {
         const raw = S.counts[i.id];
         if (raw === undefined || String(raw).trim() === "") continue;
-        const n = parseFloat(String(raw).replace(/[^0-9.]/g,""));
+        const n = Number(String(raw).trim());
         if (!(n >= 0)) continue;
-        const was = onHand(i);
+        const was = Object.prototype.hasOwnProperty.call(S.countBaseline || {}, i.id) ? S.countBaseline[i.id] : null;
         if (was === n) continue;
-        changes.push({ itemId: i.id, name: i.name, was, now: n });
+        changes.push({ itemId: i.id, mode:"count", expected:was, value:n });
       }
       if (!changes.length) { toast("Nothing to change."); S.stockMode = null; render(); return; }
       if (!confirm(`Set ${changes.length} item${changes.length===1?"":"s"} to the counted numbers?`)) return;
-      let failed = 0;
-      for (const c of changes) { try { await setStock(c.itemId, S.studio, c.now); } catch(e){ failed++; } }
-      const net = changes.reduce((a,c) => a + (c.now - (c.was ?? 0)), 0);
-      await logMovement({ type: "stocktake", changed: changes.length - failed, netUnits: Math.round(net*100)/100,
-        detail: changes.slice(0,60).map(c => ({ name: c.name, was: c.was, now: c.now })) });
-      S.stockMode = null; S.counts = {};
-      toast(failed ? `Saved, ${failed} couldn't be updated.` : `Stocktake saved — ${changes.length} updated.`);
+      const save = document.getElementById("save"); save.disabled = true;
+      try {
+        await S.db.stocktake(crypto.randomUUID(),S.studio,changes);
+        S.stockMode = null; S.counts = {};
+        toast(`Stocktake saved — ${changes.length} updated.`);
+      } catch(e){ toast(stockError(e)); }
+      finally { save.disabled = false; }
       render();
     };
   }

@@ -53,7 +53,14 @@ function from(table){
   return q;
 }
 let authCb=null;
-const sbClient={from,
+const atomicRpc = require("./atomic-rpc-stub")(T,listeners);
+const saleRpcCalls = []; let loseFirstSaleResponse = true;
+const sbClient={from, async rpc(name,args){
+  if(name === "counter_record_sale") saleRpcCalls.push(structuredClone(args));
+  const result = await atomicRpc(name,args);
+  if(name === "counter_record_sale" && loseFirstSaleResponse){ loseFirstSaleResponse=false; throw new Error("network response lost after commit"); }
+  return result;
+},
   channel(){const ch={on(ev,cfg,fn){listeners.push(t=>{if(t===cfg.table)fn();});return ch;},subscribe(){return ch;}};return ch;},
   auth:{getSession:async()=>({data:{session:{user:{id:'u-1',email:'michele@gardenerandson.com'}}}}),
         onAuthStateChange:cb=>{authCb=cb;}, signInWithOtp:async()=>({error:null}), signOut:async()=>({error:null})}};
@@ -125,6 +132,9 @@ const S_email=doc=>{const i=doc.getElementById('email');return i?(i.value||'(bla
   d.getElementById('note').value='asked about a front garden'; d.getElementById('note').dispatchEvent(new W.Event('input'));
   d.getElementById('finish').click(); await wait(250);
   assert.ok(d.getElementById('receipt'));
+  assert.equal(saleRpcCalls.length,2,'Lost response retries the atomic RPC');
+  assert.deepEqual(saleRpcCalls[0],saleRpcCalls[1],'Retry keeps the exact ID and payload');
+  assert.equal(T.sales.length,1,'Uncertain transport produces exactly one sale');
   console.log('5 receipt button:', !!d.getElementById('receipt'));
   if(d.getElementById('receipt')){ d.getElementById('receipt').click(); await wait(30);
     const m=decodeURIComponent((W.__mailto||'').split('&body=')[1]||'');

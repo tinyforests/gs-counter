@@ -21,7 +21,7 @@ Open http://localhost:8080. Authentication redirects must be allowlisted in Supa
 
 ## Deploy
 
-Push to `main`. The Pages workflow runs the supplied counter/gate exercises, packages only `index.html`, `backend.js`, `config.js`, `.nojekyll` and `CNAME`, then force-pushes that tree to the `gh-pages` branch, which Pages serves. Source, SQL and mailer files are never published.
+Push to `main`. The Pages workflow runs the supplied Counter tests, packages only `index.html`, `backend.js`, `config.js`, `plant-species.js`, `plant-picker.js`, `.nojekyll` and `CNAME`, then force-pushes that tree to the `gh-pages` branch, which Pages serves. Source, SQL and mailer files are never published.
 
 `gh-pages` is build output — don't commit to it by hand; it is overwritten on every deploy. Pages **Source** must stay on **Deploy from a branch → `gh-pages` / root**; see [ARCHITECTURE.md](ARCHITECTURE.md#how-the-site-is-published) for why it isn't the Actions artifact deploy.
 
@@ -52,7 +52,7 @@ The jsdom exercises print observed behavior and assert key receipt and sign-in o
 ## Dogfood limits
 
 - Square is recorded as a payment method; the app does not charge Square.
-- Sales and stock changes are separate writes. Concurrent edits or failed stock writes can cause drift; reconcile during testing.
+- Sales and stock changes use the staged atomic coordinator. See [ATOMIC-INVENTORY.md](ATOMIC-INVENTORY.md) for migration and coordinated rollout; do not deploy the frontend alone.
 - Sales book reads the latest 500 rows, movements the latest 100.
 - Allowlisted stewards can read customer contact details. The admin label does not implement separate database permissions.
 - Signing in has been verified through a sent-email copy; arrival in the requested inbox still needs tracing.
@@ -131,9 +131,9 @@ outstanding-fulfilment tracker; no completed/collected status is written here.
 The companion migration must grant SELECT only to authenticated allowlisted
 stewards. No public access or client writes are needed.
 
-Online preorder records stay separate from Counter sales and stock. In-studio
-sales retain the existing stock behavior. Do not later connect live online
-stock to those cached absolute writes without a coordinated atomic stock flow.
+Online plant preorder records remain separate from Counter sales and stock.
+The staged atomic stock coordinator replaces cached absolute writes before the
+new objects store connects to live stock; see [ATOMIC-INVENTORY.md](ATOMIC-INVENTORY.md).
 
 ## October 19 update
 

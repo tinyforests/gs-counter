@@ -73,14 +73,12 @@ Stock is a JSONB column on `items`, keyed by studio id:
 
 A missing key means *not tracked at this studio* (`onHand()` returns `null`), which is different from zero and renders as "—". An item with no key still sells; a stocktake is what starts tracking it.
 
-`update()` in `backend.js` special-cases `stock`: it merges against the cached row rather than replacing, so writing Mont Albert's count can't wipe Hawthorn's. **This is the bug that bit once already.** Any new JSON column needs the same treatment or it will clobber.
-
-Stock moves in three places, all in `index.html`:
-- `moveStockForSale(sale, +1)` after a sale is recorded — decrements
-- `moveStockForSale(sale, -1)` when a sale is voided — restores
-- `setStock()` from receiving, single adjustments, and stocktake
-
-Stock writes are **fire-and-forget after the sale**: `finish()` saves the sale, shows the confirmation, then moves stock without awaiting. A sale is never lost because a stock write failed. The trade is that stock can drift from sales if a write fails mid-sale; a stocktake is the correction, and that's an acceptable trade for a two-person studio.
+Stock changes now go through the atomic coordinator described in
+[ATOMIC-INVENTORY.md](ATOMIC-INVENTORY.md). Sales and their known-stock effects
+commit together; receiving uses server deltas and counts use compare-and-set
+snapshots. Direct stock patching is refused by the data layer and SQL grants.
+The same row locks protect held web reservations. Deploy the migration and both
+Counter assets together before enabling web sales.
 
 ### Tag numbers
 
@@ -118,7 +116,7 @@ The stub matters. The one real bug found during the port (stock updates sent wit
 ## Known limits
 
 - **Square is not connected.** Recording a sale as Square records the fact; the reader takes the payment separately. Reconcile monthly against Square's own report. Connecting it properly needs a server-side OAuth flow, which this architecture has nowhere to put.
-- **Last writer wins.** No transactions, no optimistic locking. Two stewards editing one item in the same second: later write stands.
+- **Item metadata remains last writer wins.** Stock and sale/void operations use the atomic coordinator; stale counts fail instead of overwriting later activity.
 - **Sales book caps at 500 rows, movements at 100.** Raise in `QUERY`.
 - **Customer contacts are readable by allowlisted stewards.** Name, phone, email sit in `sales`. Narrowing that is an RLS policy on `sales`, not a UI change.
 - **Receipts are `mailto:`, not sent mail.** `openReceipt()` builds a plain-text receipt and clicks a hidden anchor, so the iPad's Mail app opens with it written out and the steward presses send. It goes from whichever account that device uses, and nothing is recorded about whether it was actually sent. Automated sending from `hello@gardenerandson.com` needs a Supabase Edge Function plus an email provider (Resend, Postmark) with SPF and DKIM on the domain — a server-side API key, so it cannot live in this static page. Worth doing once the counter is bedded in; not worth blocking a first day on.

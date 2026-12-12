@@ -50,3 +50,15 @@ The stub Supabase client in `counter.test.js` deliberately enforces what real Po
 Receipts are caught by a capture-phase click listener on `mailto:` anchors, so the test can read the receipt body without jsdom trying to open a mail client.
 
 Don't loosen these to make something pass. A test that only passes against a permissive stub tells you nothing about production.
+
+## store-orders.test.js
+
+Runs the actual Counter HTML and backend against synthetic authenticated RPC
+responses. Checks that signed-out users do not fetch delivery details, uncertain
+payments have no fulfilment actions, contact/address text is escaped, pickup and
+dispatch updates require confirmation, two lost replies reuse one operation,
+stale status conflicts refresh instead of overwriting, and a failed refresh hides
+stale actions. Hold/resume checks cover required reasons, escaped reason/steward
+details, blocked fulfilment, replay after lost responses, reload recovery, stale
+hold versions and unavailable controls before the hold migration. The companion commerce SQL suite checks the RPC authorization and
+database audit/transition rules themselves.

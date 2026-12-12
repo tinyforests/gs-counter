@@ -60,7 +60,7 @@ function boot({ savedStudio } = {}) {
     return q;
   };
   const sb = {
-    from,
+    from, rpc: require("./atomic-rpc-stub")(T,listeners),
     channel() { const c = { on(ev, cfg, fn) { listeners.push(t => { if (t === cfg.table) fn(); }); return c; }, subscribe() { return c; } }; return c; },
     auth: {
       getSession: async () => ({ data: { session: { user: { id: 'u-1', email: 'michele@gardenerandson.com' } } } }),

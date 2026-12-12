@@ -112,10 +112,11 @@
       } else {
         subs[table].forEach(s => s.err && s.err(error || new Error("Invalid table response")));
       }
-      return;
+      return false;
     }
     cache[table] = data.map(r => toDoc(table, r));
     subs[table].forEach(s => s.cb(snapshot(table)));
+    return true;
   }
 
   let wired = false, itemRefreshTimer;
@@ -139,6 +140,7 @@
     let code = "unknown";
     if (/row-level security|permission|denied/i.test(msg)) code = "invalid_argument";
     else if (/fetch|network|timeout/i.test(msg)) code = "unavailable";
+    else if (/stock|price|sale.*changed|already used|Legacy sale|checkout|payment|reserved|reconcil/i.test(msg)) code = "conflict";
     const e = new Error(msg); e.code = code; return e;
   }
 
@@ -158,11 +160,10 @@
       },
       async update(patch){
         const row = toRow(table, patch);
-        // stock is a merge, not a replace — keep the other studio's count
-        if (patch.stock) {
-          const cur = (cache[table].find(d => d.id === id) || {}).stock || {};
-          row.stock = Object.assign({}, cur, patch.stock);
-        }
+        // Never fall back to an absolute cached write: online reservations and
+        // Counter sales share the server's locked inventory coordinator.
+        if (table === "items" && patch.stock) throw new Error("Use the atomic stock coordinator");
+        if (table === "sales" && Object.prototype.hasOwnProperty.call(patch,"voided")) throw new Error("Use the atomic void coordinator");
         const { error } = await sb.from(table).update(row).eq(pk, id);
         if (error) throw mkErr(error);
         await refetch(table);
@@ -193,8 +194,102 @@
     return api;
   }
 
+  async function atomicRpc(name, args, tables){
+    let data;
+    for (let attempt=0; attempt<2; attempt++) {
+      try {
+        let result;
+        try { result = await sb.rpc(name, args); }
+        catch(error) { const uncertain = new Error(String(error.message || error)); uncertain.code="unavailable"; throw uncertain; }
+        if (result.error) throw mkErr(result.error);
+        data = result.data; break;
+      } catch(error) {
+        const e = error && error.code ? error : mkErr(error);
+        // Reuse the operation ID after an ambiguous transport failure.
+        if (e.code === "unavailable" && attempt === 0) continue;
+        throw e;
+      }
+    }
+    // A refresh failure must not turn a committed transaction into a retry.
+    const refreshed = await Promise.allSettled(tables.map(table => refetch(table)));
+    if (refreshed.some(r=>r.status === "rejected" || r.value === false)) {
+      setTimeout(()=>window.dispatchEvent(new CustomEvent("gs-cache-stale")),0);
+    }
+    return data;
+  }
+  const stockPendingKey = "gs-pending-stock-operations-v1";
+  let pendingStock = {};
+  try { pendingStock = JSON.parse(localStorage.getItem(stockPendingKey) || "{}"); } catch (_) {}
+  function savePendingStock(){ localStorage.setItem(stockPendingKey,JSON.stringify(pendingStock)); }
+  async function pendingStockChange(args){
+    if(args.p_mode === "delta") args.p_expected=null;
+    const key=args.p_item_id, fingerprint=JSON.stringify({...args,p_operation_id:null});
+    const prior=pendingStock[key];
+    if (prior && prior.fingerprint!==fingerprint) throw mkErr("A previous stock change is awaiting confirmation. Refresh to retry the saved change before another adjustment.");
+    if (!prior) {
+      pendingStock[key]={fingerprint,args};
+      try { savePendingStock(); } catch(e) { delete pendingStock[key]; throw new Error("This browser cannot retain the stock change safely. Enable local storage first."); }
+    }
+    try {
+      const result=await atomicRpc("counter_adjust_stock",pendingStock[key].args,["items","movements"]);
+      delete pendingStock[key]; try{savePendingStock();}catch(e){console.warn("Saved stock; pending marker could not be cleared",e);} return result;
+    } catch(e) {
+      if(e.code!=="unavailable") {delete pendingStock[key];savePendingStock();}
+      throw e;
+    }
+  }
   const db = {
     collection,
+    async listStoreOrders(filter){
+      const rows=await atomicRpc("store_list_orders",{p_filter:filter},[]);
+      if(!Array.isArray(rows)) throw new Error("The order list could not be verified. Refresh before preparing an order.");
+      return rows;
+    },
+    async setStoreFulfilment(change){
+      return atomicRpc("store_set_fulfilment",{
+        p_operation_id:change.operationId,p_order_id:change.orderId,p_expected:change.expected,
+        p_state:change.state,p_tracking:change.tracking || null
+      },[]);
+    },
+    async setStoreFulfilmentHold(change){
+      return atomicRpc("store_set_fulfilment_hold",{
+        p_operation_id:change.operationId,p_order_id:change.orderId,
+        p_expected_hold:change.expectedHold,p_expected_fulfilment:change.expected,
+        p_hold:change.hold,p_reason:change.reason,
+        p_expected_hold_version:change.expectedHoldVersion
+      },[]);
+    },
+    async retryStockChange(itemId){
+      return pendingStock[itemId] ? pendingStockChange(pendingStock[itemId].args) : null;
+    },
+    async reconcileStockChanges(){
+      for(const entry of Object.values(pendingStock)) {
+        try{await pendingStockChange(entry.args);}catch(e){if(e.code === "unavailable") throw e;}
+      }
+    },
+    async prepareCheckout(id,sale){return atomicRpc("counter_prepare_checkout",{p_sale_id:id,p_sale:sale},[]);},
+    async startPayment(id,method){return atomicRpc("counter_start_payment",{p_sale_id:id,p_method:method},[]);},
+    async cancelCheckout(id,noPayment,reason){return atomicRpc("counter_cancel_checkout",{p_sale_id:id,p_no_payment_taken:!!noPayment,p_reason:reason||""},["items"]);},
+    async pendingCheckouts(){return atomicRpc("counter_pending_checkouts",{},[]);},
+    async getCheckout(id){
+      const result=await atomicRpc("counter_get_checkout",{p_sale_id:id},[]);
+      if(result && result.sale) result.sale=toDoc("sales",result.sale);
+      return result;
+    },
+    async recordSale(id, sale){
+      const row = await atomicRpc("counter_record_sale", { p_sale_id:id, p_sale:sale }, ["items","sales"]);
+      return toDoc("sales", row);
+    },
+    async setSaleVoided(operationId, saleId, voided, expected){
+      const row = await atomicRpc("counter_set_sale_void", {p_operation_id:operationId,p_sale_id:saleId,p_voided:voided,p_expected_voided:expected}, ["items","sales"]);
+      return toDoc("sales", row);
+    },
+    async adjustStock(operationId, itemId, studio, mode, value, expected, note){
+      return pendingStockChange({p_operation_id:operationId,p_item_id:itemId,p_studio:studio,p_mode:mode,p_value:value,p_expected:expected,p_note:note||""});
+    },
+    async stocktake(operationId, studio, counts){
+      return atomicRpc("counter_stocktake", {p_operation_id:operationId,p_studio:studio,p_counts:counts}, ["items","movements"]);
+    },
     doc(path){ const i = path.indexOf("/"); return docRef(path.slice(0, i), path.slice(i + 1)); },
   };
 
