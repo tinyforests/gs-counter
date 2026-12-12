@@ -111,6 +111,40 @@ function submit(app){app.d.getElementById('storeFulfilmentForm').dispatchEvent(n
     assert.equal(app.state.commits,2);assert.ok(app.calls.every(c=>['store_list_orders','store_set_fulfilment'].includes(c.name)));
     app.dom.window.close();
   }
+  // Mail status is an authorised, read-only projection, never proof of inbox delivery.
+  {
+    const app=await boot();
+    app.orders[0].email_delivery=[{event_type:'customer_confirmation',state:'sent'},
+      {event_type:'studio_alert',state:'pending',error_code:'quota'}];
+    app.orders[1].email_delivery=[{event_type:'customer_confirmation',state:'review',error_code:'send_uncertain'},
+      {event_type:'studio_alert',state:'review',error_code:'attempt_limit'}];
+    await openQueue(app);
+    const mail=id=>app.d.querySelector(`[data-order="${id}"] .store-order-email`);
+    assert.match(mail(pickup).textContent,/Customer confirmation: Accepted by Gmail/);
+    assert.match(mail(pickup).textContent,/Studio alert: Queued for retry/);
+    assert.match(mail(pickup).textContent,/inbox delivery is not confirmed/);
+    assert.match(mail(shipping).textContent,/Customer confirmation: Needs review — do not resend yet/);
+    assert.match(mail(shipping).textContent,/Studio alert: Failed — needs review/);
+    assert.equal(mail(pending),null,'An unpaid order does not imply expected confirmation mail');
+    assert.equal(app.d.querySelector('.store-order-email button'),null,'No mail action is introduced');
+    assert.ok(action(app,pickup,'ready_for_pickup'),'Mail review does not alter fulfilment controls');
+    app.orders[0].email_delivery=[{event_type:'customer_confirmation',state:'leased'},
+      {event_type:'studio_alert',state:'pending'}];
+    app.d.getElementById('refreshStoreOrders').click();
+    await until(()=>mail(pickup).textContent.includes('Sending — confirmation pending'));
+    assert.match(mail(pickup).textContent,/Studio alert: Queued/);
+    app.orders[0].email_delivery=[];
+    app.orders[1].email_delivery=[{event_type:'customer_confirmation',state:'<img src=x onerror=alert(1)>',error_code:'private failure data'}];
+    app.d.getElementById('refreshStoreOrders').click();
+    await until(()=>mail(pickup).textContent.includes('Customer confirmation: Not recorded'));
+    assert.match(mail(pickup).textContent,/Studio alert: Not recorded/);
+    assert.match(mail(shipping).textContent,/Customer confirmation: Status unavailable/);
+    assert.equal(mail(shipping).querySelector('img'),null);
+    assert.equal(mail(shipping).textContent.includes('private failure data'),false);
+    assert.equal(app.state.commits,0);
+    assert.ok(app.calls.every(call=>call.name==='store_list_orders'),'Viewing and refreshing mail status does not mutate any order');
+    app.dom.window.close();
+  }
   // A deliberate hold blocks collection/postage without touching payment or stock.
   {
     const app=await boot();await openQueue(app);

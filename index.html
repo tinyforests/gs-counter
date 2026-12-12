@@ -663,6 +663,19 @@ window.addEventListener("error", e => {
   const holdKnown = order => typeof order.fulfilment_hold === "boolean" && Number.isSafeInteger(order.fulfilment_hold_version) && order.fulfilment_hold_version >= 0;
   const holdEligible = order => order.status === "paid" && ["unfulfilled","ready_for_pickup"].includes(order.fulfilment_status) && holdKnown(order);
   const orderChangeLabel = edit => edit.kind === "hold" ? (edit.hold ? "Hold fulfilment" : "Resume fulfilment") : fulfilmentLabel(edit.state);
+  function storeOrderEmailStatus(order){
+    const entries=Array.isArray(order.email_delivery)?order.email_delivery:[];
+    if(order.status!=="paid"&&!entries.length)return "";
+    const label=entry=>{
+      if(!entry)return "Not recorded";
+      if(entry.state==="sent")return "Accepted by Gmail";
+      if(entry.state==="pending")return entry.error_code?"Queued for retry":"Queued";
+      if(entry.state==="leased")return "Sending — confirmation pending";
+      if(entry.state==="review")return ["attempt_limit","invalid_message"].includes(entry.error_code)?"Failed — needs review":"Needs review — do not resend yet";
+      return "Status unavailable";
+    };
+    return `<div class="note store-order-email"><strong>Order emails</strong><ul>${[["customer_confirmation","Customer confirmation"],["studio_alert","Studio alert"]].map(([type,title])=>`<li>${title}: ${label(entries.find(entry=>entry&&entry.event_type===type))}</li>`).join("")}</ul><p>Accepted means Gmail accepted the message; inbox delivery is not confirmed. Check with Tyson if a message needs review.</p></div>`;
+  }
   let storeOrderRequest=0;
   async function refreshStoreOrders(){
     if(!S.db || !S.canWrite || S.storeOrderSaving) { if(S.view==="orders") render(); return; }
@@ -704,6 +717,7 @@ window.addEventListener("error", e => {
       <ul>${(Array.isArray(order.lines)?order.lines:[]).map(line=>`<li>${esc(line.qty)} × ${esc(line.name)} · ${money(Number(line.price)*Number(line.qty))}</li>`).join("")}</ul>
       <p class="note">Postage ${money(Number(order.shipping_cents)/100)}</p>
       <p>${esc(customer.email||"")}${customer.phone?`<br>${esc(customer.phone)}`:""}</p>
+      ${storeOrderEmailStatus(order)}
       ${order.fulfilment==="shipping"?`<address>${shipping.map(esc).join("<br>")}</address>`:"<p class=\"note\">Collection by arrangement from 140 Auburn Road, Hawthorn.</p>"}
       ${order.tracking_reference?`<p>Tracking: ${esc(order.tracking_reference)}</p>`:""}
       ${holdEvents.length?`<details><summary>Fulfilment hold history</summary><ul>${holdEvents.map(entry=>`<li>${entry.hold?"Held":"Resumed"} · ${esc(entry.actor_email||"Studio steward")}${entry.created_at?` · ${esc(new Date(entry.created_at).toLocaleString("en-AU",{dateStyle:"medium",timeStyle:"short"}))}`:""}<br>${esc(entry.reason)}</li>`).join("")}</ul></details>`:""}
