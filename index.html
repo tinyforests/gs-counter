@@ -945,7 +945,7 @@ window.addEventListener("error", e => {
         <label class="field" id="cPlantFields" hidden><span>Pot size / plant format</span><select class="small" id="cSize"></select></label>
         <div class="custom-grid">
           <label class="field" style="margin:0"><span>Item</span><input class="small" id="cName" placeholder="e.g. Plant, 140mm"></label>
-          <label class="field" style="margin:0"><span>Price $</span><input class="small" id="cPrice" inputmode="decimal" placeholder="0"></label>
+          <label class="field" style="margin:0"><span>Price $ (incl. GST)</span><input class="small" id="cPrice" inputmode="decimal" placeholder="0"></label>
           <button class="btn" id="cAdd" style="min-height:46px">Add</button>
         </div>
         <label class="row note" style="gap:8px"><input type="checkbox" id="cKeep" ${S.canWrite?"":"disabled"}> Save it to the item list too</label>
@@ -1433,10 +1433,10 @@ window.addEventListener("error", e => {
           <label class="field" id="nPlantFields" hidden><span>Pot size / plant format</span><select class="small" id="nSize"></select></label>
           <div class="custom-grid">
             <label class="field" style="margin:0"><span>Name</span><input class="small" id="nName" placeholder="e.g. Wombat, small"></label>
-            <label class="field" style="margin:0"><span>Price $</span><input class="small" id="nPrice" inputmode="decimal" placeholder="0"></label>
+            <label class="field" style="margin:0"><span>Price $ (incl. GST)</span><input class="small" id="nPrice" inputmode="decimal" placeholder="0"></label>
             <button class="btn" id="nAdd" style="min-height:46px">Add</button>
           </div>
-          <p class="note" style="margin:0 0 4px">It takes the next free number — write that on the tag with the price.</p>
+          <p class="note" style="margin:0 0 4px">It takes the next free number — write that on the tag with the price. Enter the final price including GST; Counter does not add it again.</p>
         </details>` : ""}
 
       ${onlinePlantOrdersHtml()}
@@ -1540,7 +1540,7 @@ window.addEventListener("error", e => {
         <div class="edit-grid">
           <label class="field" style="margin:0"><span>Name</span><input class="small" data-f="name" value="${esc(i.name)}"></label>
           <label class="field" style="margin:0"><span>Tag no.</span><input class="small" data-f="sku" inputmode="numeric" value="${esc(i.sku||"")}"></label>
-          <label class="field" style="margin:0"><span>Price $</span><input class="small" data-f="price" inputmode="decimal" value="${esc(i.price)}"></label>
+          <label class="field" style="margin:0"><span>Price $ (incl. GST)</span><input class="small" data-f="price" inputmode="decimal" value="${esc(i.price)}"></label>
           <label class="field" style="margin:0"><span>Warn at</span><input class="small" data-f="lowAt" inputmode="numeric" value="${esc(i.lowAt ?? 0)}"></label>
           <label class="field" style="margin:0"><span>On hand</span><input class="small" data-f="onHand" inputmode="decimal" value="${h === null ? "" : h}" placeholder="not counted"></label>
           ${i.scientificName ? `<label class="field" style="margin:0"><span>Scientific name</span><input class="small" value="${esc(i.scientificName)}" readonly></label>
