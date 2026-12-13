@@ -70,6 +70,7 @@ input.small{width:100%;padding:12px;background:var(--panel);border:0;border-bott
 .row.split{justify-content:space-between}
 .actions{display:flex;gap:10px;margin-top:26px;flex-wrap:wrap}
 .actions .btn:last-child{flex:1}
+.sale-actions{margin-bottom:20px}
 @media (min-width:820px){.wrap.wide .actions .btn:last-child{flex:0 1 auto;min-width:220px}}
 
 .stocktake-actions{position:sticky;top:0;z-index:5;background:var(--bg);margin:0;padding:12px 0;border-bottom:1px solid var(--line)}
@@ -964,14 +965,6 @@ window.addEventListener("error", e => {
         </div>
         <label class="row note" style="gap:8px"><input type="checkbox" id="cKeep" ${S.canWrite?"":"disabled"}> Save it to the item list too</label>
       </details>
-      ${!S.dbReady ? `<div class="empty">Loading items…</div>` :
-        visibleItems().length ? `<div class="items">${visibleItems().map(i => {
-          const q = qtyOf(i.id);
-          const h = onHand(i);
-          const left = h === null ? "" : `<span class="left ${isLow(i)?"low":""}">${h - q} left${h - q <= 0 ? " — out of stock" : ""}</span>`;
-          return `<button class="item ${q?"in":""}" data-id="${esc(i.id)}"><b>${esc(i.name)}</b>${i.sku?`<span class="sku">${esc(i.sku)}</span>`:""}${left}<span class="price">${money(i.price)}</span>${q?`<span class="qty">×${q}</span>`:""}</button>`;
-        }).join("")}</div>` :
-        `<div class="empty">${S.scan ? "Nothing matches that." : "No items yet. Add one above, or build the list under <b>Stock</b>."}</div>`}
       ${d.lines.length ? `<div class="basket">
         ${d.lines.map((l,idx) => `<div class="line"><span class="name">${esc(l.name)}</span>
           <button class="qtybtn" data-dec="${idx}" aria-label="One less">−</button><span class="qtyn">${l.qty}</span>
@@ -979,10 +972,18 @@ window.addEventListener("error", e => {
           <span class="amt">${money(l.price*l.qty)}</span></div>`).join("")}
         <div class="total"><span class="lbl">Total</span><span class="num">${money(t)}</span></div>
       </div>` : ""}
-      <div class="actions">
+      <div class="actions sale-actions">
         <button class="btn ghost" id="back">Back</button>
         <button class="btn" id="next" ${d.lines.length?"":"disabled"}>Reserve items · ${money(t)}</button>
-      </div>`;
+      </div>
+      ${!S.dbReady ? `<div class="empty">Loading items…</div>` :
+        visibleItems().length ? `<div class="items">${visibleItems().map(i => {
+          const q = qtyOf(i.id);
+          const h = onHand(i);
+          const left = h === null ? "" : `<span class="left ${isLow(i)?"low":""}">${h - q} left${h - q <= 0 ? " — out of stock" : ""}</span>`;
+          return `<button class="item ${q?"in":""}" data-id="${esc(i.id)}"><b>${esc(i.name)}</b>${i.sku?`<span class="sku">${esc(i.sku)}</span>`:""}${left}<span class="price">${money(i.price)}</span>${q?`<span class="qty">×${q}</span>`:""}</button>`;
+        }).join("")}</div>` :
+        `<div class="empty">${S.scan ? "Nothing matches that." : "No items yet. Add one above, or build the list under <b>Stock</b>."}</div>`}`;
     $app.querySelectorAll(".item").forEach(b => b.onclick = () => {
       const it = S.items.find(i => i.id === b.dataset.id); if (!it) return;
       addLine(it); render();
