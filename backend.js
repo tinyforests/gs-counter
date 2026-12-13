@@ -141,7 +141,7 @@
     if (/row-level security|permission|denied/i.test(msg)) code = "invalid_argument";
     else if (/fetch|network|timeout/i.test(msg)) code = "unavailable";
     else if (/stock|price|sale.*changed|already used|Legacy sale|checkout|payment|reserved|reconcil/i.test(msg)) code = "conflict";
-    const e = new Error(msg); e.code = code; return e;
+    const e = new Error(msg); e.code = code; e.databaseCode = error?.code; return e;
   }
 
   function docRef(table, id){
@@ -256,8 +256,74 @@
       throw e;
     }
   }
+  const photoBucket = "store-product-photos";
+  const photoExtensions = {"image/jpeg":"jpg", "image/png":"png", "image/webp":"webp"};
+  const photoUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  function photoError(error){
+    const e = new Error(String(error?.message || error || "Photo could not be confirmed. Retry this photo."));
+    e.code = error?.code === "unavailable" ? "unavailable"
+      : error?.databaseCode === "40001" || /changed|conflict|expired/i.test(e.message) ? "conflict"
+      : ["22023","42501"].includes(error?.databaseCode) || /permission|denied|steward|not eligible|not available|not been added|invalid|unsupported|too large|size|type|does not match|different request|not found|choose an? /i.test(e.message) ? "invalid_argument"
+      : "unavailable";
+    return e;
+  }
+  async function photoRpc(name,args){
+    try { return await atomicRpc(name,args,[]); }
+    catch(e){ throw photoError(e); }
+  }
+  function photoIntent(row,itemId,change){
+    const extension = photoExtensions[change.blob.type];
+    const path = `${itemId}/${change.operationId}.${extension}`;
+    const url = `${CFG.SUPABASE_URL.replace(/\/$/,"")}/storage/v1/object/public/${photoBucket}/${path}`;
+    if (!row || row.item_id !== itemId || row.operation_id !== change.operationId || row.bucket !== photoBucket
+      || row.path !== path || row.image_url !== url || row.content_type !== change.blob.type
+      || Number(row.size_bytes) !== change.blob.size || row.expected_image_url !== (change.expectedImageUrl || null)
+      || !["prepared","published"].includes(row.status) || typeof row.uploaded !== "boolean"
+      || !(row.current_image_url === null || typeof row.current_image_url === "string")) {
+      throw photoError("Photo response could not be verified. Retry this photo.");
+    }
+    return row;
+  }
   const db = {
     collection,
+    async getStoreProductPhoto(itemId){
+      if(!photoUuid.test(itemId))throw photoError("Invalid product.");
+      const rows=await photoRpc("store_get_product_photos",{p_item_ids:[itemId]});
+      if(!Array.isArray(rows) || rows.length !== 1 || rows[0].item_id !== itemId
+        || typeof rows[0].eligible !== "boolean")throw photoError("Photo details could not be verified. Try again.");
+      const row=rows[0];
+      return {itemId,eligible:row.eligible,imageUrl:row.image_url || null,published:row.published===true};
+    },
+    async publishStoreProductPhoto(itemId,change,onProgress=()=>{}){
+      const blob=change?.blob;
+      if(!photoUuid.test(itemId) || !photoUuid.test(change?.operationId || "") || !blob
+        || !photoExtensions[blob.type] || !(blob.size>0 && blob.size<=5*1024*1024))throw photoError("Invalid photo. Choose a JPEG, PNG or WebP under 5 MB.");
+      const args={p_operation_id:change.operationId,p_item_id:itemId,p_expected_image_url:change.expectedImageUrl || null,
+        p_content_type:blob.type,p_size_bytes:blob.size};
+      onProgress("preparing");
+      let intent=photoIntent(await photoRpc("store_prepare_product_photo",args),itemId,change);
+      if(intent.status!=="published" && !intent.uploaded){
+        onProgress("uploading");
+        let uploadError;
+        try{
+          const result=await sb.storage.from(photoBucket).upload(intent.path,blob,{contentType:blob.type,cacheControl:"31536000",upsert:false});
+          uploadError=result?.error || (!result?.data ? new Error("Upload response could not be confirmed.") : null);
+        }catch(e){uploadError=e;}
+        if(uploadError){
+          // The upload may have succeeded despite a lost reply. The same intent
+          // checks the immutable object before any retry; never overwrite it.
+          intent=photoIntent(await photoRpc("store_prepare_product_photo",args),itemId,change);
+          if(!intent.uploaded && intent.status!=="published")throw photoError(uploadError);
+        }
+      }
+      if(intent.status!=="published"){
+        onProgress("publishing");
+        intent=photoIntent(await photoRpc("store_publish_product_photo",{p_operation_id:change.operationId}),itemId,change);
+        if(intent.status!=="published")throw photoError("Photo publication could not be confirmed. Retry this photo.");
+      }
+      return {itemId,eligible:true,imageUrl:intent.current_image_url,published:intent.product_published===true,
+        superseded:intent.current_image_url!==intent.image_url};
+    },
     async listStoreOrders(filter){
       const rows=await atomicRpc("store_list_orders",{p_filter:filter},[]);
       if(!Array.isArray(rows)) throw new Error("The order list could not be verified. Refresh before preparing an order.");

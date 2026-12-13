@@ -247,12 +247,20 @@ label.field span,.stats span{font-family:var(--mono);font-size:11px;text-transfo
   .store-order h2,#storeFulfilmentForm h2{font-size:25px;margin-top:0}
   .store-order address{font-style:normal;margin-top:16px}
   .store-order p{margin:12px 0}
+  .product-photos{margin-top:24px;padding-top:18px;border-top:1px solid var(--line)}
+  .product-photos h3{font-size:20px;margin:0 0 12px}
+  .product-photos figure{margin:14px 0}
+  .product-photos img{display:block;width:auto;max-width:100%;max-height:320px;object-fit:contain;background:#fff}
+  .product-photos figcaption{font-size:14px;margin-top:6px}
+  .product-photos .actions{margin-top:16px}
+  .product-photos progress{display:block;width:min(100%,360px);margin:12px 0}
 </style>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
 <script src="config.js"></script>
-<script src="backend.js?v=dd372d70a142"></script>
+<script src="backend.js?v=ee844a284d22"></script>
 <script src="plant-species.js"></script>
 <script src="plant-picker.js"></script>
+<script src="product-photos.js?v=86f72e8bd476"></script>
 <script>
 window.addEventListener("error", e => {
   const app = document.getElementById("app");
@@ -1566,6 +1574,7 @@ window.addEventListener("error", e => {
           <button class="btn" data-save="${esc(i.id)}">Save</button>
         </div>
         <p class="note">Changing the price only affects sales from now on. Removing hides it from the counter; past sales keep it.</p>
+        ${S.canWrite && !i.scientificName ? '<section data-product-photo hidden></section>' : ''}
       </div>`;
   }
 
@@ -1574,6 +1583,9 @@ window.addEventListener("error", e => {
     if (!panel) return;
     const id = panel.dataset.edit;
     const val = f => (panel.querySelector(`[data-f="${f}"]`) || {}).value;
+    if (window.GSProductPhotos) window.GSProductPhotos.mount(panel.querySelector('[data-product-photo]'), {
+      item: S.items.find(item => item.id === id), canWrite: S.canWrite, db: S.db,
+    });
 
     panel.querySelector("[data-save]").onclick = async () => {
       const name = String(val("name") || "").trim();

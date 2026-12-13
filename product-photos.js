@@ -1,0 +1,206 @@
+/* Steward product photos. Selection is local; only an explicit publish uploads. */
+(() => {
+  'use strict';
+  const MAX_EDGE = 1600, MAX_BYTES = 1000000, MAX_INPUT_BYTES = 30 * 1024 * 1024;
+  const states = new WeakMap();
+  const error = (message, code = 'invalid_argument') => Object.assign(new Error(message), { code });
+
+  function imageURL(value) {
+    if (typeof value !== 'string' || !value) return '';
+    try {
+      const url = new URL(value, 'https://shop.gardenerandson.com/');
+      return url.protocol === 'https:' && !url.username && !url.password ? url.href : '';
+    } catch (_) { return ''; }
+  }
+
+  async function resizeImage(file) {
+    if (!file || !file.size || file.size > MAX_INPUT_BYTES) throw error('Choose a photo smaller than 30 MB.');
+    const type = String(file.type || '').toLowerCase();
+    if (!(type ? /^image\/(jpeg|png|webp|heic|heif)$/.test(type) : /\.(jpe?g|png|webp|heic|heif)$/i.test(file.name || ''))) {
+      throw error('Choose a JPEG, PNG, WebP or phone photo.');
+    }
+    const source = URL.createObjectURL(file);
+    const img = new Image();
+    try {
+      await new Promise((resolve, reject) => {
+        img.onload = resolve;
+        img.onerror = () => reject(error('This phone could not open that photo. Try a JPEG or take another photo.'));
+        img.src = source;
+      });
+      const width = img.naturalWidth, height = img.naturalHeight;
+      if (!width || !height || width * height > 100000000) throw error('That photo is too large to prepare on this device. Choose a smaller image.');
+      const canvas = document.createElement('canvas');
+      let edge = MAX_EDGE;
+      // Always draw a fresh JPEG: never upload the original file or its EXIF metadata.
+      for (let pass = 0; pass < 5; pass++) {
+        const scale = Math.min(1, edge / Math.max(width, height));
+        canvas.width = Math.max(1, Math.round(width * scale));
+        canvas.height = Math.max(1, Math.round(height * scale));
+        const context = canvas.getContext('2d');
+        if (!context) throw error('Photo preparation is unavailable in this browser.');
+        context.fillStyle = '#ffffff';
+        context.fillRect(0, 0, canvas.width, canvas.height);
+        context.drawImage(img, 0, 0, canvas.width, canvas.height);
+        for (const quality of [0.88, 0.76, 0.64, 0.52]) {
+          const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', quality));
+          if (!blob || blob.type !== 'image/jpeg') throw error('Could not prepare this photo as a JPEG. Try another photo.');
+          if (blob.size > 0 && blob.size <= MAX_BYTES) return { blob, width: canvas.width, height: canvas.height };
+        }
+        edge = Math.round(edge * 0.8);
+      }
+      throw error('Could not make that photo small enough. Try a simpler or smaller photo.');
+    } finally { img.onload = img.onerror = null; URL.revokeObjectURL(source); }
+  }
+
+  function element(tag, text, className) {
+    const node = document.createElement(tag);
+    if (text !== undefined) node.textContent = text;
+    if (className) node.className = className;
+    return node;
+  }
+  function discard(state) {
+    if (state.draft) URL.revokeObjectURL(state.draft.url);
+    state.draft = null;
+  }
+  function resultFor(state, result) {
+    if (!result || result.itemId !== state.item.id || typeof result.eligible !== 'boolean' || typeof result.published !== 'boolean'
+        || (result.imageUrl !== null && result.imageUrl !== '' && !imageURL(result.imageUrl))) {
+      throw error('Could not confirm the current shop photo.', 'unavailable');
+    }
+    return { ...result, eligible: result.eligible && result.published === true };
+  }
+  async function load(state) {
+    state.phase = 'loading'; state.message = 'Checking the current shop photo…'; draw(state);
+    try {
+      state.current = resultFor(state, await state.db.getStoreProductPhoto(state.item.id));
+      state.phase = 'idle';
+      state.message = state.current.eligible ? '' : 'Photos can be published only for existing active products in the shop. This item has not been changed.';
+    } catch (_) {
+      state.phase = 'load_error'; state.message = 'Could not check the shop photo. Check your connection and try again.';
+    }
+    draw(state);
+  }
+  async function select(state, input) {
+    const file = input.files && input.files[0]; input.value = '';
+    if (!file || !['idle', 'draft', 'invalid'].includes(state.phase)) return;
+    state.phase = 'processing'; state.message = 'Preparing a smaller photo on this device…'; draw(state);
+    try {
+      const prepared = await api.resizeImage(file);
+      if (!prepared || !prepared.blob || prepared.blob.type !== 'image/jpeg' || !prepared.blob.size || prepared.blob.size > MAX_BYTES) {
+        throw error('Could not prepare a photo small enough to upload.');
+      }
+      discard(state);
+      state.draft = { ...prepared, url: URL.createObjectURL(prepared.blob), operationId: crypto.randomUUID(), expectedImageUrl: state.current.imageUrl };
+      state.phase = 'draft'; state.message = 'Preview only. Nothing has been uploaded yet.';
+    } catch (failure) {
+      state.phase = state.draft ? 'draft' : 'idle';
+      state.message = failure.code === 'invalid_argument' ? failure.message : 'Could not prepare that photo. Try another photo.';
+    }
+    draw(state);
+    if (state.phase === 'draft' && document.activeElement === document.body) state.host.querySelector('[data-photo-action="publish"]')?.focus();
+  }
+  async function publish(state) {
+    if (!state.draft || !['draft', 'uncertain'].includes(state.phase)) return;
+    const draft = state.draft;
+    state.phase = 'publishing'; state.progress = null; state.message = 'Publishing photo. Keep this page open…'; draw(state);
+    try {
+      const result = resultFor(state, await state.db.publishStoreProductPhoto(state.item.id, {
+        blob: draft.blob, operationId: draft.operationId, expectedImageUrl: draft.expectedImageUrl,
+      }, value => {
+        if (state.phase !== 'publishing') return;
+        state.progress = typeof value === 'number' && Number.isFinite(value) ? Math.min(100, Math.max(0, value)) : null;
+        state.message = ({ preparing: 'Preparing the photo upload…', uploading: 'Uploading the photo…', publishing: 'Publishing the shop photo…' })[value] || 'Publishing photo. Keep this page open…';
+        draw(state);
+      }));
+      state.current = result; discard(state); state.phase = 'idle';
+      state.message = !result.published
+        ? 'Your earlier photo was saved, but this item is no longer published in the shop.'
+        : result.superseded
+        ? 'Your earlier photo was published, but another steward has since replaced it. The current shop photo is shown above.'
+        : 'Photo published to the shop. Customers will see it when the catalogue next loads.';
+    } catch (failure) {
+      if (failure.code === 'conflict') {
+        state.phase = 'conflict'; state.message = 'This product or its photo changed while you were working. Reload the current photo, then choose again. Your photo has not replaced the newer one.';
+      } else if (failure.code === 'invalid_argument' && !draft.uncertain) {
+        state.phase = 'invalid'; state.message = 'The photo could not be published. Cancel this preview and choose another photo, or ask Tyson to check the product.';
+      } else {
+        draft.uncertain = true;
+        state.phase = 'uncertain'; state.message = 'Could not confirm whether the photo was published. Retry this same photo to check the result; do not start another upload yet.';
+      }
+    }
+    draw(state);
+  }
+  function draw(state) {
+    const host = state.host;
+    if (!host || !host.isConnected) return;
+    host.replaceChildren(); host.className = 'product-photos';
+    host.setAttribute('aria-label', 'Shop photo');
+    host.setAttribute('aria-busy', String(['loading', 'processing', 'publishing'].includes(state.phase)));
+    host.append(element('h3', 'Shop photo'));
+    const status = element('p', state.message, 'note'); status.setAttribute('role', 'status'); status.setAttribute('aria-live', 'polite'); host.append(status);
+    const actions = element('div', undefined, 'actions');
+    function button(label, handler, disabled = false, name = '') {
+      const b = element('button', label, 'btn ghost'); b.type = 'button'; b.disabled = disabled;
+      if (name) b.dataset.photoAction = name;
+      b.onclick = handler; actions.append(b); return b;
+    }
+    function preview(url, caption) {
+      const figure = element('figure'); const img = element('img');
+      img.src = url; img.alt = caption + ': ' + state.item.name;
+      img.referrerPolicy = 'no-referrer'; figure.append(img, element('figcaption', caption)); host.append(figure);
+    }
+    if (state.current && imageURL(state.current.imageUrl)) preview(imageURL(state.current.imageUrl), 'Current shop photo');
+    if (state.phase === 'load_error') { button('Retry photo check', () => load(state), false, 'reload'); host.append(actions); return; }
+    if (!state.current || !state.current.eligible) return;
+    if (state.draft) preview(state.draft.url, 'New photo preview');
+    host.append(element('p', 'Publishing makes this photo public on the shop and replaces its current photo. It does not change the item’s price, stock or publication status.', 'note'));
+    if (state.phase === 'publishing') {
+      const progress = element('progress'); progress.max = 100;
+      progress.setAttribute('aria-label', 'Photo upload progress');
+      if (state.progress !== null) progress.value = state.progress;
+      host.append(progress);
+    }
+    const locked = ['loading', 'processing', 'publishing', 'uncertain', 'conflict'].includes(state.phase);
+    for (const [label, camera] of [['Take photo', true], ['Choose photo', false]]) {
+      const input = element('input'); input.type = 'file'; input.accept = 'image/*'; input.hidden = true;
+      input.setAttribute('aria-label', label);
+      if (camera) input.setAttribute('capture', 'environment');
+      input.onchange = () => select(state, input); host.append(input);
+      button(label, () => input.click(), locked, camera ? 'camera' : 'library');
+    }
+    if (state.draft) {
+      if (state.phase === 'conflict') {
+        button('Reload current photo', () => { discard(state); load(state); }, false, 'reload');
+      } else {
+        const publishLabel = state.phase === 'uncertain' ? 'Retry same photo' : state.current.imageUrl ? 'Replace photo' : 'Publish photo';
+        const b = button(publishLabel, () => publish(state), !['draft', 'uncertain'].includes(state.phase), 'publish'); b.className = 'btn';
+        button('Cancel photo', () => { discard(state); state.phase = 'idle'; state.message = 'Photo preview cancelled. The current shop photo is unchanged.'; draw(state); }, locked, 'cancel');
+      }
+    }
+    host.append(actions);
+  }
+
+  function mount(host, { item, canWrite, db }) {
+    if (!host) return;
+    host.replaceChildren();
+    if (!canWrite || !item || item.archived || item.scientificName || !db
+        || typeof db.getStoreProductPhoto !== 'function' || typeof db.publishStoreProductPhoto !== 'function') { host.hidden = true; return; }
+    host.hidden = false;
+    let items = states.get(db); if (!items) { items = new Map(); states.set(db, items); }
+    // Reclaim completed editors; never discard a selected or uncertain upload.
+    for (const [key, old] of items) {
+      if (key !== item.id && !old.draft && ['idle', 'load_error'].includes(old.phase)) items.delete(key);
+    }
+    let state = items.get(item.id);
+    if (!state) {
+      state = { host, db, item, phase: 'loading', message: '', current: null, draft: null };
+      items.set(item.id, state); load(state);
+    } else {
+      state.host = host; state.item = item;
+      // Read fresh eligibility/current photo whenever an idle editor reopens.
+      if (state.phase === 'idle' || state.phase === 'load_error') load(state); else draw(state);
+    }
+  }
+  const api = { mount, resizeImage, MAX_EDGE, MAX_BYTES };
+  window.GSProductPhotos = api;
+})();
