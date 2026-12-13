@@ -226,6 +226,7 @@ label.field span,.stats span{font-family:var(--mono);font-size:11px;text-transfo
     <nav class="top-actions" id="nav">
       <button class="chip" data-view="sale" aria-pressed="true">New sale</button>
       <button class="chip" data-view="log">Sales</button>
+      <button class="chip" data-view="reports">Reports</button>
       <button class="chip" data-view="stock">Stock</button>
       <button class="chip" data-view="orders">Store orders</button>
     </nav>
@@ -257,10 +258,11 @@ label.field span,.stats span{font-family:var(--mono);font-size:11px;text-transfo
 </style>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
 <script src="config.js"></script>
-<script src="backend.js?v=ee844a284d22"></script>
+<script src="backend.js?v=5eb6579ec223"></script>
 <script src="plant-species.js"></script>
 <script src="plant-picker.js"></script>
 <script src="product-photos.js?v=86f72e8bd476"></script>
+<script src="reports.js?v=5642505e84a5"></script>
 <script>
 window.addEventListener("error", e => {
   const app = document.getElementById("app");
@@ -604,7 +606,7 @@ window.addEventListener("error", e => {
     const typing = (S.studio && S.view === "sale" && (S.step === 1 || S.step === 3))
       || offList
       || (S.view === "stock" && (S.stockMode === "count" || S.editItem))
-      || S.view === "note" || S.view === "newsletter" || (S.view === "orders" && S.storeOrderEdit);
+      || S.view === "note" || S.view === "newsletter" || S.view === "reports" || (S.view === "orders" && S.storeOrderEdit);
     if (typing) renderChrome(); else render();
   }
 
@@ -619,7 +621,7 @@ window.addEventListener("error", e => {
 
   function renderChrome(){
     // tables want the width; the sale flow reads better without it
-    document.querySelector(".wrap").classList.toggle("wide", S.view === "stock" || S.view === "log" || S.view === "orders");
+    document.querySelector(".wrap").classList.toggle("wide", S.view === "stock" || S.view === "log" || S.view === "orders" || S.view === "reports");
     [...$nav.children].forEach(b => b.setAttribute("aria-pressed", String(b.dataset.view === S.view)));
     if (S.studio) {
       const today = S.sales.filter(s => !s.voided && s.studio === S.studio && dayKey(s.createdAt) === dayKey(Date.now()));
@@ -647,11 +649,23 @@ window.addEventListener("error", e => {
     }
     if (!S.studio) return renderStudioPick();
     if (S.view === "log") return renderLog();
+    if (S.view === "reports") return renderReports();
     if (S.view === "stock" || S.view === "settings") return renderStock();
     if (S.view === "orders") return renderStoreOrders();
     if (S.view === "note") return renderNote();
     if (S.view === "newsletter") return renderNewsletter();
     return renderSale();
+  }
+
+  function renderReports(){
+    $app.innerHTML = '<section id="reportsPanel" aria-label="Reports"></section>';
+    if (!window.GSReports || !S.db) {
+      $app.innerHTML = '<h1>Reports</h1><p class="lede">Refresh Counter to load reports, then try again.</p>';
+      return;
+    }
+    window.GSReports.mount(document.getElementById("reportsPanel"), {
+      db: S.db, studios: ALL_STUDIOS, currentStudio: S.studio, downloads: S.downloads
+    });
   }
 
   function renderStudioPick(){

@@ -284,8 +284,110 @@
     }
     return row;
   }
+
+  /* ---------- complete, read-only reports ---------- */
+  const reportFields = {
+    sales: ["id","created_ms","day","studio","customer_name","lines","total","item_count","method","note","voided"],
+    visits: ["id","at_ms","day","studio"],
+    notes: ["id","at_ms","day","studio","body","kind","done","steward_email"],
+  };
+  const reportDayFormatter = new Intl.DateTimeFormat("en-US", {
+    timeZone:"Australia/Melbourne", calendar:"gregory", numberingSystem:"latn",
+    year:"numeric", month:"2-digit", day:"2-digit", era:"short",
+  });
+  function reportError(message, code="unavailable"){
+    const error=new Error(message); error.code=code; return error;
+  }
+  function reportDateValid(day){
+    if(typeof day!=="string" || !/^\d{4}-\d{2}-\d{2}$/.test(day) || day.startsWith("0000"))return false;
+    const date=new Date(`${day}T00:00:00.000Z`);
+    return Number.isFinite(date.getTime()) && date.toISOString().slice(0,10)===day;
+  }
+  function reportBusinessDate(timestamp){
+    const parts=Object.fromEntries(reportDayFormatter.formatToParts(timestamp).map(p=>[p.type,p.value]));
+    const year=parts.era==="BC" ? 1-Number(parts.year) : Number(parts.year);
+    const date=new Date(0); date.setUTCFullYear(year,Number(parts.month)-1,Number(parts.day));
+    date.setUTCHours(0,0,0,0);
+    return {ordinal:date.getTime(), day:`${String(year).padStart(4,"0")}-${parts.month}-${parts.day}`};
+  }
+  function reportBusinessDayStart(utcDate){
+    // Find the first millisecond of this Melbourne date, rather than assuming
+    // a fixed UTC offset or a 24-hour day. This also covers DST transitions.
+    let low=utcDate-36*3600000, high=utcDate+36*3600000;
+    while(low<high){
+      const mid=low+Math.floor((high-low)/2);
+      if(reportBusinessDate(mid).ordinal<utcDate)low=mid+1; else high=mid;
+    }
+    return low;
+  }
+  function reportNumeric(value){
+    return (typeof value==="number" || (typeof value==="string" && /^-?\d+(?:\.\d+)?$/.test(value))) && Number.isFinite(Number(value));
+  }
+  function reportRowValid(table,row,range,lastId){
+    if(!row || typeof row!=="object" || Array.isArray(row)
+      || reportFields[table].some(key=>!Object.prototype.hasOwnProperty.call(row,key))
+      || typeof row.id!=="string" || !photoUuid.test(row.id)
+      || (lastId && row.id.toLowerCase()<=lastId)
+      || !(typeof row.studio==="string" || (table==="notes" && row.studio===null))
+      || (range.studio!=="all" && row.studio!==range.studio))return false;
+    const timestamp=row[table==="sales" ? "created_ms" : "at_ms"];
+    if(!reportNumeric(timestamp) || !Number.isSafeInteger(Number(timestamp)))return false;
+    if(table==="sales"){
+      return Number(timestamp)>=range.start && Number(timestamp)<range.end
+        && typeof row.customer_name==="string" && typeof row.method==="string"
+        && (row.note===null || typeof row.note==="string") && typeof row.voided==="boolean"
+        && reportNumeric(row.total) && reportNumeric(row.item_count) && Number.isSafeInteger(Number(row.item_count))
+        && Array.isArray(row.lines) && row.lines.every(line=>line && typeof line==="object" && !Array.isArray(line));
+    }
+    if(!reportDateValid(row.day) || row.day<range.from || row.day>range.to)return false;
+    return table==="visits" || (typeof row.body==="string" && typeof row.kind==="string" && typeof row.done==="boolean"
+      && (row.steward_email===null || typeof row.steward_email==="string"));
+  }
+  async function fetchReportTable(table,range){
+    const rows=[]; let lastId=null;
+    for(;;){
+      let query=sb.from(table).select(reportFields[table].join(",")).order("id",{ascending:true}).limit(500);
+      query=table==="sales" ? query.gte("created_ms",range.start).lt("created_ms",range.end)
+        : query.gte("day",range.from).lte("day",range.to);
+      if(range.studio!=="all")query=query.eq("studio",range.studio);
+      if(lastId)query=query.gt("id",lastId);
+      let page;
+      try { page=await query; } catch(error){ throw reportError(`Reports could not load ${table}: ${String(error?.message || error)}`); }
+      if(page?.error)throw mkErr(page.error);
+      if(!page || !Array.isArray(page.data))throw reportError(`Reports received an invalid ${table} page. Try again.`);
+      if(page.data.length===0)return rows;
+      for(const row of page.data){
+        if(!reportRowValid(table,row,range,lastId))throw reportError(`Reports could not verify a ${table} page. Try again.`);
+        lastId=row.id.toLowerCase();
+        // Keep this separate from the live cache, and exclude any unexpected
+        // response columns as well as omitting contacts from the SELECT itself.
+        const selected=Object.fromEntries(reportFields[table].map(key=>[key,row[key]]));
+        if(table==="sales")selected.day=reportBusinessDate(Number(row.created_ms)).day;
+        rows.push(toDoc(table,selected));
+      }
+      // An API row cap may be lower than 500. Only an empty page ends the query.
+    }
+  }
   const db = {
     collection,
+    // Inclusive Melbourne business dates. Sales: id/createdAt/day/studio,
+    // customerName/lines/total/itemCount/method/note/voided. Visits: id/at/day/
+    // studio. Notes: id/at/day/studio/body/kind/done/stewardEmail. Nullable fields
+    // follow toDoc's existing omission convention. No customer contact details,
+    // imported daily totals, cache changes or database writes are involved.
+    async getReports(options={}){
+      if(!options || typeof options!=="object" || Array.isArray(options))throw reportError("Choose a valid report date range and studio.","invalid_argument");
+      const {from,to,studio="all"}=options;
+      if(!reportDateValid(from) || !reportDateValid(to) || from>to
+        || typeof studio!=="string" || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(studio)){
+        throw reportError("Choose a valid report date range and studio.","invalid_argument");
+      }
+      if(!steward?.id)throw reportError("Sign in to load reports.","invalid_argument");
+      const range={from,to,studio,start:reportBusinessDayStart(Date.parse(`${from}T00:00:00.000Z`)),
+        end:reportBusinessDayStart(Date.parse(`${to}T00:00:00.000Z`)+86400000)};
+      const [sales,visits,notes]=await Promise.all(["sales","visits","notes"].map(table=>fetchReportTable(table,range)));
+      return {sales,visits,notes};
+    },
     async getStoreProductPhoto(itemId){
       if(!photoUuid.test(itemId))throw photoError("Invalid product.");
       const rows=await photoRpc("store_get_product_photos",{p_item_ids:[itemId]});
