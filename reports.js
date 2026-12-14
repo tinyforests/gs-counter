@@ -30,6 +30,54 @@
   function validRange(range) { return Number.isFinite(ordinal(range.from)) && Number.isFinite(ordinal(range.to)) && range.from <= range.to; }
   const sameRange = (a, b) => a && b && a.from === b.from && a.to === b.to && a.studio === b.studio;
   const cents = value => Math.round(Number(value) * 100);
+  const validCost = value => typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 99999999.99;
+  function unitMargin(price, cost) {
+    if (!validCost(cost) || typeof price !== 'number' || !Number.isFinite(price) || price < 0) return null;
+    const revenue = cents(price) / 110, margin = revenue - cost;
+    return { revenue, margin, percentage: revenue > 0 ? margin / revenue * 100 : null };
+  }
+  // Current replacement costs value historical sales; these are not sale-time
+  // COGS snapshots. Keep uncosted revenue out of BOTH margin and its denominator.
+  function marginSummary(sales, costs) {
+    const byId = new Map((costs || []).filter(c => c && validCost(c.unitCost)).map(c => [c.id, c.unitCost]));
+    const items = new Map();
+    let gross = 0, costCents = 0, recordedGross = 0, missingLines = 0, missingUnits = 0, invalidLines = 0, unmatchedSales = 0, unmatchedGross = 0, negativeSales = 0;
+    for (const sale of sales) {
+      if (sale.voided) continue;
+      const recorded=cents(sale.total);
+      if(recorded<0){negativeSales++;continue;}
+      recordedGross += recorded;
+      let lineGross = 0, valid=true;
+      const lines=sale.lines||[];
+      for (const line of lines) {
+        if (typeof line.qty !== 'number' || !Number.isFinite(line.qty) || line.qty <= 0
+          || typeof line.price !== 'number' || !Number.isFinite(line.price) || line.price < 0) { invalidLines++;valid=false;continue; }
+        lineGross+=Math.round(cents(line.price)*line.qty);
+      }
+      // A legacy discount, shipping charge or corrupt total cannot be assigned
+      // to items reliably. Exclude the WHOLE sale instead of inflating margin.
+      if(!valid||lineGross!==recorded){unmatchedSales++;unmatchedGross+=recorded;continue;}
+      for (const line of lines) {
+        const amount = Math.round(cents(line.price) * line.qty);
+        const key = line.itemId || 'unlinked:' + String(line.name || 'Item');
+        let item = items.get(key);
+        if (!item) { item = { id: key, name: String(line.name || 'Item'), quantity: 0, gross: 0, costCents: 0, hasCost: byId.has(line.itemId) }; items.set(key, item); }
+        item.quantity += line.qty; item.gross += amount;
+        if (!byId.has(line.itemId)) { missingLines++; missingUnits += line.qty; continue; }
+        const cost = Math.round(cents(byId.get(line.itemId)) * line.qty);
+        item.costCents += cost; gross += amount; costCents += cost;
+      }
+    }
+    const revenue = gross / 110, cost = costCents / 100, margin = revenue - cost;
+    return { revenue, cost, margin, percentage: revenue > 0 ? margin / revenue * 100 : null,
+      coverage: recordedGross > 0 ? gross / recordedGross * 100 : null,
+      missingLines, missingUnits, invalidLines, unmatchedSales, unmatchedRevenue:unmatchedGross/110, negativeSales,
+      items: [...items.values()].sort((a,b) => a.name.localeCompare(b.name)).map(item => {
+        const revenue = item.gross / 110, cost = item.costCents / 100;
+        return { ...item, revenue, cost: item.hasCost ? cost : null, margin: item.hasCost ? revenue - cost : null,
+          percentage: item.hasCost && revenue > 0 ? (revenue - cost) / revenue * 100 : null };
+      }) };
+  }
   const online = sale => sale.method === 'square-online';
   function method(value) {
     return ({ square: 'Square', card: 'Card', cash: 'Cash', invoice: 'Invoice — pay later', transfer: 'Bank transfer', stripe: 'Stripe', 'square-online': 'Square online' })[value] || String(value || 'Not recorded');
@@ -48,6 +96,9 @@
     }
     result.sales.sort((a,b) => b.day.localeCompare(a.day) || Number(b.createdAt) - Number(a.createdAt));
     result.notes.sort((a,b) => b.day.localeCompare(a.day) || Number(b.at) - Number(a.at));
+    if (Array.isArray(data.itemCosts)) result.itemCosts = data.itemCosts.map(c => ({ id:c.id, unitCost:c.unitCost }));
+    else result.itemCosts = null;
+    result.costError = typeof data.costError === 'string' ? data.costError : '';
     return result;
   }
   function filteredSales(state) { return state.data.sales.filter(s => state.channel === 'all' || (state.channel === 'online') === online(s)); }
@@ -124,13 +175,18 @@
     if (!validRange(range)) { state.error = 'Choose valid From and To dates, with From on or before To.'; draw(state); return; }
     if (state.loading && sameRange(state.requested, range)) return;
     const generation = ++state.generation;
+    const costGeneration = state.costGeneration;
     state.requested = { ...range }; state.loading = true; state.error = ''; state.exportMessage = ''; draw(state);
     try {
-      const response = await state.db.getReports({ ...range });
+      const response = await state.db.getReports({ ...range, ...(state.canViewCosts ? {includeCosts:true} : {}) });
       if (generation !== state.generation) return;
       const data = normalise(response, range);
+      if (costGeneration !== state.costGeneration) {
+        data.itemCosts = null;
+        data.costError = 'Costs changed. Reload the report to update the margin estimate.';
+      }
       state.data = data; state.applied = { ...range }; state.loadedAt = Date.now();
-      state.summaryLimit = state.salesLimit = state.notesLimit = PAGE;
+      state.summaryLimit = state.salesLimit = state.notesLimit = state.marginLimit = PAGE;
     } catch (_) {
       if (generation !== state.generation) return;
       state.error = 'Could not load a complete report. Check your connection and try Apply dates again.';
@@ -201,6 +257,7 @@
     const body=el('tbody');for(const g of groups.slice(0,state.summaryLimit)){const row=el('tr');for(const value of [g.from===g.to?dateLabel(g.from):dateLabel(g.from)+' – '+dateLabel(g.to),g.visitors,g.sales,money(g.amount),g.notes])row.append(el('td',String(value)));body.append(row)}table.append(body);wrap.append(table);summaryHost.append(wrap);
     more(summaryHost,state,'summary',groups.length);
     if(state.downloads?.save)summaryHost.append(button('Download summary CSV',()=>download(state,'summary',groups,sales,notes),'csv-summary'));
+    if(state.canViewCosts) drawMargins(summaryHost,state,live,groups);
     salesHost.append(el('h2','Individual sales'),el('p',`${sales.length} matching records, including ${sales.length-live.length} voided. Dates and times are Melbourne time.`,'note'));
     const saleList=el('div');saleList.dataset.reportSales='';
     for(const s of sales.slice(0,state.salesLimit)){
@@ -222,15 +279,52 @@
     if(focusName){const next=host.querySelector(`[name="${focusName}"]`);if(next){next.focus();if(typeof cursor==='number'&&next.type==='search')next.setSelectionRange(cursor,cursor)}}
   }
   function more(host,state,kind,total){
-    const shown=Math.min(state[kind+'Limit'],total);host.append(el('p',`Showing ${shown} of ${total}. Totals and CSV include every matching record.`,'note'));
+    const shown=Math.min(state[kind+'Limit'],total);host.append(el('p',`Showing ${shown} of ${total}. ${kind==='margin'?'Totals include every matching item.':'Totals and CSV include every matching record.'}`,'note'));
     if(shown<total)host.append(button('Show 50 more',()=>{state[kind+'Limit']+=PAGE;draw(state)},'more-'+kind));
   }
-  function mount(host,{db,studios=[],currentStudio,downloads}) {
+  function drawMargins(host,state,sales,groups){
+    const section=el('section');section.dataset.reportMargins='';host.append(section);
+    section.append(el('h2','Retail margin · admin only'));
+    if(!Array.isArray(state.data.itemCosts)){
+      section.append(el('p',state.data.costError || 'Costs are unavailable. Reload the report to check them.','reports-empty'));return;
+    }
+    const costs=state.data.itemCosts, summary=marginSummary(sales,costs);
+    const dollars=value=>value===null?'—':money(value*100), percent=value=>value===null?'—':value.toFixed(1)+'%';
+    section.append(el('p','Estimated at current item costs, ex GST. Saved selling prices include 10% GST. Changing a cost changes the estimate for past periods; this is not historical accounting COGS. Separate plant-website orders, payment fees, overheads and staff costs are not included.','note'));
+    const cards=el('div',undefined,'reports-totals');
+    for(const [key,value,label] of [['cost',dollars(summary.cost),'Cost of goods · costed lines'],['margin',dollars(summary.margin),'Gross margin · costed lines'],['percentage',percent(summary.percentage),'Margin on costed revenue'],['coverage',percent(summary.coverage),'Recorded revenue with a cost']]){
+      const card=el('div');card.dataset.marginTotal=key;card.append(el('strong',value),el('span',label));cards.append(card);
+    }
+    section.append(cards,el('p',`${summary.missingLines} sale line${summary.missingLines===1?'':'s'} (${summary.missingUnits} units) have no cost and are excluded from margin. Missing costs are never treated as zero.${summary.unmatchedSales?' '+summary.unmatchedSales+' sales ('+dollars(summary.unmatchedRevenue)+' recorded ex GST) have invalid lines or totals that differ from their item lines; those entire sales are excluded from margin and item totals.':''}${summary.negativeSales?' '+summary.negativeSales+' negative/refund records are excluded from this estimate and revenue coverage; reconcile refunds separately.':''}`,'note'));
+    function table(label,headers,rows,key){
+      const wrap=el('div',undefined,'reports-table');wrap.tabIndex=0;wrap.setAttribute('role','region');wrap.setAttribute('aria-label',label+'; scroll horizontally on small screens');
+      const table=el('table');table.dataset.marginTable=key;table.append(el('caption',label));const head=el('thead'),tr=el('tr');headers.forEach(text=>{const th=el('th',text);th.scope='col';tr.append(th)});head.append(tr);table.append(head);
+      const body=el('tbody');rows.forEach(values=>{const row=el('tr');values.forEach(value=>row.append(el('td',String(value))));body.append(row)});table.append(body);wrap.append(table);section.append(wrap);
+    }
+    table('Margin by period',['Period','Costed revenue ex GST','Cost of goods','Gross margin','Margin %','No-cost lines'],groups.slice(0,state.summaryLimit).map(g=>{
+      const m=marginSummary(sales.filter(s=>s.day>=g.from&&s.day<=g.to),costs);
+      return [g.from===g.to?dateLabel(g.from):dateLabel(g.from)+' – '+dateLabel(g.to),dollars(m.revenue),dollars(m.cost),dollars(m.margin),percent(m.percentage),m.missingLines];
+    }),'period');
+    table('Margin by item',['Item','Units','Revenue ex GST','Cost of goods','Gross margin','Margin %'],summary.items.slice(0,state.marginLimit).map(i=>[i.name,i.quantity,dollars(i.revenue),i.hasCost?dollars(i.cost):'No cost',i.hasCost?dollars(i.margin):'Excluded',percent(i.percentage)]),'item');
+    more(section,state,'margin',summary.items.length);
+  }
+  function mount(host,{db,studios=[],currentStudio,downloads,canViewCosts=false}) {
     if(!host)return;injectStyles();
     if(!db||typeof db.getReports!=='function'){host.replaceChildren(el('p','Reports are not available in this version of Counter. Refresh the page or ask Tyson for help.'));return}
     let state=states.get(db);
-    if(!state){const dates=preset('month');state={host,db,studios,downloads,draft:{...dates,studio:currentStudio||'all'},applied:null,requested:null,data:null,loading:false,generation:0,error:'',exportMessage:'',group:'day',channel:'all',section:'summary',notesSearch:'',noteType:'all',noteStatus:'all',summaryLimit:PAGE,salesLimit:PAGE,notesLimit:PAGE};states.set(db,state);fetchReport(state,{...state.draft})}
-    else{state.host=host;state.studios=studios;state.downloads=downloads;draw(state)}
+    if(!state){const dates=preset('month');state={host,db,studios,downloads,canViewCosts,draft:{...dates,studio:currentStudio||'all'},applied:null,requested:null,data:null,loading:false,generation:0,costGeneration:0,error:'',exportMessage:'',group:'day',channel:'all',section:'summary',notesSearch:'',noteType:'all',noteStatus:'all',summaryLimit:PAGE,salesLimit:PAGE,notesLimit:PAGE,marginLimit:PAGE};states.set(db,state);
+      window.addEventListener('gs-cost-access',event=>{
+        if(event.detail?.allowed)return;
+        state.canViewCosts=false;state.generation++;state.loading=false;
+        if(state.data){state.data.itemCosts=null;state.data.costError='';}draw(state);
+      });
+      window.addEventListener('gs-costs-changed',()=>{
+        state.costGeneration++;
+        if(state.data){state.data.itemCosts=null;state.data.costError='Costs changed. Reload the report to update the margin estimate.';}draw(state);
+      });
+      fetchReport(state,{...state.draft});
+    }
+    else{const changed=state.canViewCosts!==canViewCosts;state.host=host;state.studios=studios;state.downloads=downloads;state.canViewCosts=canViewCosts;if(!canViewCosts&&state.data)state.data.itemCosts=null;if(changed&&canViewCosts)fetchReport(state,{...(state.applied||state.draft)});else draw(state)}
   }
-  window.GSReports={mount};
+  window.GSReports={mount,unitMargin,marginSummary};
 })();

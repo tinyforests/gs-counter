@@ -54,10 +54,61 @@ The jsdom exercises print observed behavior and assert key receipt and sign-in o
 - Square is recorded as a payment method; the app does not charge Square.
 - Sales and stock changes use the staged atomic coordinator. See [ATOMIC-INVENTORY.md](ATOMIC-INVENTORY.md) for migration and coordinated rollout; do not deploy the frontend alone.
 - Sales book reads the latest 500 rows, movements the latest 100.
-- Allowlisted stewards can read customer contact details. The admin label does not implement separate database permissions.
+- Allowlisted stewards can read customer contact details. Current item costs have separate admin-only database permissions.
 - Signing in has been verified through a sent-email copy; arrival in the requested inbox still needs tracing.
 
 Read [ARCHITECTURE.md](ARCHITECTURE.md) before changing the data mapping or stock behavior. The live custom domain is `counter.gardenerandson.com`.
+
+## Private item costs and retail margin (staged)
+
+Signed-in admins can enter a **Cost (ex GST)** in an item's Stock editor, or use
+**Fill missing costs** to enter several missing values. Cost saves are separate
+from item metadata saves. Blank means unknown; an explicit zero is a known zero
+cost. Draft inputs stay in memory only and disappear on sign-out or loss of admin
+access. Stewards do not fetch, subscribe to, display or write costs.
+
+Each item has one current cost in `public.item_costs`, protected by admin-only
+SELECT/INSERT/UPDATE policies. Costs are never copied into `items`, `sales.lines`,
+stock exports or customer records. The public `is_admin()` helper uses invoker
+permissions and the existing steward allowlist; an authenticated subject and
+the current database role are both required. Legacy open mode is not an admin
+login. No real purchase costs are stored in source or test fixtures.
+
+Reports adds an admin-only margin section to the existing date-range summary,
+with period and item detail. It uses complete paginated sales and cost reads,
+saved sale-line prices, and current ex-GST unit costs. Retail prices are treated
+as GST-inclusive at 10%, consistent with the item editor and confirmed plant
+prices below. This assumes every included retail item is taxable at that rate;
+verify legacy imported catalogue prices before relying on accounting totals.
+No separate BAS calculation existed in Reports to reconcile against.
+
+Missing costs exclude both the corresponding revenue and cost from margin and
+its percentage denominator, with missing-line/unit counts and revenue coverage
+shown. Zero costs remain included. Voids are excluded. A sale whose lines are
+invalid or do not reconcile to its recorded total is excluded in full from
+margin and item totals, with the count/value shown for review. Negative/refund
+records are excluded from the estimate and coverage pending reconciliation.
+Invoices remain recorded sales, not proof of payment. Separate plant-website
+orders and imported daily takings are outside these reports.
+
+**Historical estimates change when a current cost changes.** There are no
+sale-time cost snapshots. Cost of goods and margin are estimates, not accounting
+COGS, cash collected or profit; they exclude staff, overheads and payment fees.
+After a cost changes, reload an open report to recalculate its margin.
+
+Review and apply only the additive migration
+`supabase/migrations/20261214083707_counter_item_costs.sql` in staging first, then
+with explicit approval on the live project before releasing the frontend. The
+same SQL is mirrored in `schema.sql` for fresh databases. **Do not re-run the
+whole historical schema over the live atomic-inventory grants.** A missing cost
+migration shows costs as unavailable; ordinary sales reports still work.
+
+The suite includes isolated PGlite policy/grant tests, pagination and auth
+downgrade races, GST/missing/zero-cost maths, inconsistent sale totals, and real
+item/bulk/report UI tests with synthetic data. Live PostgREST grants, real admin
+and steward sessions, Realtime delivery/revocation, and hosted multi-device
+behaviour still need staging/live verification before rollout. No live database
+or deployment is changed by the PR.
 
 ## Plants of Place species in Counter
 

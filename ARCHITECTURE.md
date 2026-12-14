@@ -95,7 +95,27 @@ Magic link (Supabase OTP), then an allow-list check against the `stewards` table
 
 This is why the anon key is safe in a public repo. Without a session whose email is in `stewards`, every query returns zero rows and every write is refused. If you ever add a table, **add its policies in the same migration** — RLS defaults to deny-all once enabled, but a table created without `enable row level security` is wide open to anyone with the anon key.
 
-`role` is `steward` or `admin`. It currently only gates `canEdit()`/`isOwner()`, which the UI barely uses — both roles can do everything in practice. If you want real separation, it belongs in the RLS policies, not the UI.
+`role` is `steward` or `admin`. Both roles keep the existing sale and stock
+permissions. `item_costs` is separate: RLS requires an authenticated admin, and
+the adapter also gates reads, writes and its dedicated realtime channel.
+`canEdit()`/`isOwner()` require a real authenticated admin rather than open mode.
+The invoker `is_admin()` helper reads the existing steward SELECT policy, avoiding
+a new security-definer endpoint.
+
+Costs map `unitCost`, `updatedAt`, `updatedBy` to `unit_cost`, `updated_ms`,
+`updated_by`. `db.setItemCost(itemId, unitCost)` validates a nonnegative two-decimal
+number and upserts by existing item ID, returning a verified row. Writes never
+touch item metadata, sales, stock or cost snapshots. The single current cost
+deliberately revalues past estimated margins. Keyset pagination ends only on an
+empty page, so a smaller Data API cap cannot silently omit costs.
+
+Every cost fetch/save rechecks the current steward role; auth refresh and a
+returning visible tab recheck it too. Downgrade/sign-out clears private caches,
+draft inputs and report costs, removes the cost channel, and invalidates pending
+responses. An already delivered value cannot be recalled from a previously
+authorised admin; RLS rejects later unauthorised requests. No private costs are
+stored in localStorage or sent through the ordinary report request. Reports must
+explicitly request `includeCosts:true`, which is refused for other roles.
 
 ## Realtime
 
