@@ -24,6 +24,7 @@
   /* ---------- row <-> doc mapping ---------- */
   // appField: columnName
   const MAPS = {
+    item_costs: { unitCost:"unit_cost", updatedAt:"updated_ms", updatedBy:"updated_by" },
     items: { name:"name", price:"price", sku:"sku", lowAt:"low_at", archived:"archived", stock:"stock", createdAt:"created_ms", scientificName:"scientific_name", plantSize:"plant_size" },
     sales: { createdAt:"created_ms", day:"day", studio:"studio", customerName:"customer_name", phone:"phone", email:"email",
              lines:"lines", itemCount:"item_count", total:"total", method:"method", note:"note", stewardId:"steward_id", stewardEmail:"steward_email", voided:"voided" },
@@ -44,7 +45,7 @@
       customerName:"customer_name", customerEmail:"customer_email", customerPhone:"customer_phone",
       shippingDetails:"shipping_details", paidAt:"paid_at", stripePaymentIntent:"stripe_payment_intent" },
   };
-  const NUMERIC = new Set(["price","total","qty","before","after","netUnits","lowAt","itemCount","changed","createdAt","at","quantity","totalCents"]);
+  const NUMERIC = new Set(["price","total","qty","before","after","netUnits","lowAt","itemCount","changed","createdAt","at","quantity","totalCents","unitCost","updatedAt"]);
 
   function toDoc(table, row){
     const m = MAPS[table], doc = { id: table === "daily_history" ? row.day : row.id };
@@ -64,8 +65,8 @@
   }
 
   /* ---------- live collections ---------- */
-  const cache = { items: [], sales: [], movements: [], customers: [], daily_history: [], visits: [], notes: [], plant_online_orders: [], plant_cart_orders: [] };
-  const subs  = { items: [], sales: [], movements: [], customers: [], daily_history: [], visits: [], notes: [], plant_online_orders: [], plant_cart_orders: [] };
+  const cache = { item_costs: [], items: [], sales: [], movements: [], customers: [], daily_history: [], visits: [], notes: [], plant_online_orders: [], plant_cart_orders: [] };
+  const subs  = { item_costs: [], items: [], sales: [], movements: [], customers: [], daily_history: [], visits: [], notes: [], plant_online_orders: [], plant_cart_orders: [] };
   const QUERY = {
     items:     q => q.order("sku", { ascending: true }).order("id", { ascending: true }),
     sales:     q => q.order("created_ms", { ascending: false }).limit(500),
@@ -80,7 +81,85 @@
   const snapshot = table => ({ docs: cache[table].map(d => ({ id: d.id, data: () => d })) });
 
   const fetchVersions = {};
+  const costFields = "id,unit_cost,updated_ms,updated_by";
+  let costChannel = null, costEpoch = 0;
+  const isCostAdmin = () => !!(steward?.id && steward?.email && steward.role === "admin");
+  function clearPrivateCosts(revoked=false){
+    costEpoch++;
+    fetchVersions.item_costs = (fetchVersions.item_costs || 0) + 1;
+    cache.item_costs = [];
+    if (costChannel) { if (sb.removeChannel) sb.removeChannel(costChannel); else costChannel.unsubscribe?.(); costChannel = null; }
+    subs.item_costs.forEach(s => s.cb(snapshot("item_costs")));
+    if (revoked) window.dispatchEvent(new CustomEvent("gs-cost-access", {detail:{allowed:false}}));
+  }
+  function setSteward(next){
+    const changed = steward?.id !== next?.id || steward?.email !== next?.email || steward?.role !== next?.role;
+    if (changed) clearPrivateCosts(true);
+    steward = next;
+    window.GS_STEWARD = next;
+    if (changed && isCostAdmin()) window.dispatchEvent(new CustomEvent("gs-cost-access", {detail:{allowed:true}}));
+  }
+  async function requireCostAdmin(){
+    if (!isCostAdmin()) throw mkErr({message:"Only a signed-in admin can access item costs.",code:"42501"});
+    const identity=steward.id, email=steward.email, epoch=costEpoch;
+    let result;
+    try { result=await sb.from("stewards").select("*").eq("email",email.toLowerCase()).maybeSingle(); }
+    catch (_) { throw mkErr({message:"Could not verify cost access. Try again."}); }
+    if (epoch!==costEpoch || identity!==steward?.id) throw mkErr({message:"Cost access changed. Sign in again.",code:"42501"});
+    if (result.error) throw mkErr({message:"Could not verify cost access. Try again."});
+    if (!result.data || result.data.role!=="admin") {
+      setSteward(result.data ? {...steward,role:result.data.role || "steward"} : null);
+      throw mkErr({message:"Only a signed-in admin can access item costs.",code:"42501"});
+    }
+    return epoch;
+  }
+  async function fetchCostRows(){
+    const epoch=await requireCostAdmin(), rows=[]; let lastId=null;
+    for (;;) {
+      if (epoch!==costEpoch || !isCostAdmin()) throw mkErr({message:"Cost access changed.",code:"42501"});
+      let query=sb.from("item_costs").select(costFields).order("id",{ascending:true}).limit(500);
+      if (lastId) query=query.gt("id",lastId);
+      const page=await query;
+      if (page?.error) throw mkErr(page.error);
+      if (!Array.isArray(page?.data)) throw new Error("Invalid item cost response");
+      if (epoch!==costEpoch || !isCostAdmin()) throw mkErr({message:"Cost access changed.",code:"42501"});
+      if (!page.data.length) { await requireCostAdmin(); return {data:rows,error:null}; }
+      for (const row of page.data) {
+        if (!row || typeof row.id!=="string" || !photoUuid.test(row.id)
+          || (lastId && row.id.toLowerCase()<=lastId) || !reportNumeric(row.unit_cost)
+          || Number(row.unit_cost)<0 || Number(row.unit_cost)>99999999.99) throw new Error("Invalid item cost response");
+        lastId=row.id.toLowerCase();
+        rows.push(Object.fromEntries(costFields.split(",").map(key=>[key,row[key]])));
+      }
+    }
+  }
+  function wireCostRealtime(){
+    if (costChannel || !isCostAdmin() || !subs.item_costs.length) return;
+    costChannel=sb.channel("gs-item_costs")
+      .on("postgres_changes",{event:"*",schema:"public",table:"item_costs"},()=>{
+        window.dispatchEvent(new CustomEvent("gs-costs-changed"));
+        return refetch("item_costs");
+      })
+      .subscribe();
+  }
+  async function saveItemCost(id,value){
+    const epoch=await requireCostAdmin();
+    if (!photoUuid.test(id) || typeof value!=="number" || !Number.isFinite(value)
+      || value<0 || value>99999999.99 || Math.abs(value*100-Math.round(value*100))>0.000001) {
+      throw mkErr({message:"Enter a cost of zero or more, with at most two decimal places."});
+    }
+    const row=toRow("item_costs",{id,unitCost:value,updatedAt:Date.now(),updatedBy:steward.email});
+    const result=await sb.from("item_costs").upsert(row,{onConflict:"id"}).select(costFields).single();
+    if (result.error) throw mkErr(result.error);
+    if (epoch!==costEpoch || !isCostAdmin()) throw mkErr({message:"Cost access changed.",code:"42501"});
+    if (!result.data || result.data.id!==id || Number(result.data.unit_cost)!==value) throw new Error("Cost save could not be verified. Retry the same value.");
+    await requireCostAdmin();
+    await refetch("item_costs");
+    window.dispatchEvent(new CustomEvent("gs-costs-changed"));
+    return toDoc("item_costs",result.data);
+  }
   async function fetchRows(table){
+    if (table === "item_costs") return fetchCostRows();
     if (table !== "items") return await QUERY[table](sb.from(table).select("*"));
     // Keep each request below the Data API's row limit. Include archived items
     // so their tag numbers cannot be reused. Only publish a complete snapshot.
@@ -93,6 +172,11 @@
     }
   }
   async function refetch(table){
+    if (table === "item_costs" && !isCostAdmin()) {
+      clearPrivateCosts(true);
+      subs.item_costs.forEach(s=>s.err?.(mkErr({message:"Only a signed-in admin can access item costs.",code:"42501"})));
+      return false;
+    }
     const version = fetchVersions[table] = (fetchVersions[table] || 0) + 1;
     let result;
     try { result = await fetchRows(table); }
@@ -103,6 +187,7 @@
     // run, and that import is optional — a missing table is not a failure, the
     // features that read it just stay empty.
     if (error || !Array.isArray(data)) {
+      if (table === "item_costs") cache.item_costs = [];
       const optional = table === "customers" || table === "daily_history";
       const missing = error && (error.code === "42P01" || error.code === "PGRST205" ||
         /does not exist|could not find.*table/i.test(error.message || ""));
@@ -115,6 +200,7 @@
       return false;
     }
     cache[table] = data.map(r => toDoc(table, r));
+    if (table === "item_costs") wireCostRealtime();
     subs[table].forEach(s => s.cb(snapshot(table)));
     return true;
   }
@@ -123,7 +209,7 @@
   function wireRealtime(){
     if (wired) return; wired = true;
     for (const table of Object.keys(cache)) {
-      if (table === 'plant_online_orders' || table === 'plant_cart_orders') continue; // private read-only records, refreshed on demand
+      if (table === 'plant_online_orders' || table === 'plant_cart_orders' || table === 'item_costs') continue; // costs get their own authenticated-admin channel
       sb.channel("gs-" + table)
         .on("postgres_changes", { event: "*", schema: "public", table }, () => {
           if (table !== "items") return refetch(table);
@@ -149,16 +235,19 @@
     return {
       id,
       async set(doc){
+        if (table === "item_costs") return saveItemCost(id,doc.unitCost);
         const { error } = await sb.from(table).insert(Object.assign({ [pk]: id }, toRow(table, doc)));
         if (error) throw mkErr(error);
         await refetch(table);
       },
       async remove(){
+        if (table === "item_costs") throw new Error("Item costs cannot be deleted here.");
         const { error } = await sb.from(table).delete().eq(pk, id);
         if (error) throw mkErr(error);
         await refetch(table);
       },
       async update(patch){
+        if (table === "item_costs") return saveItemCost(id,patch.unitCost);
         const row = toRow(table, patch);
         // Never fall back to an absolute cached write: online reservations and
         // Counter sales share the server's locked inventory coordinator.
@@ -178,6 +267,7 @@
       async refresh(){ await refetch(table); },
       doc(id){ return docRef(table, id || crypto.randomUUID()); },
       async add(doc){
+        if (table === "item_costs") throw new Error("Save the cost against its existing item ID.");
         const id = crypto.randomUUID();
         const { error } = await sb.from(table).insert(Object.assign({ id }, toRow(table, doc)));
         if (error) throw mkErr(error);
@@ -185,10 +275,17 @@
         return { id };
       },
       onSnapshot(cb, err){
+        if (table === "item_costs" && !isCostAdmin()) {
+          err?.(mkErr({message:"Only a signed-in admin can access item costs.",code:"42501"}));
+          return () => {};
+        }
         subs[table].push({ cb, err });
         wireRealtime();
         refetch(table);
-        return () => { subs[table] = subs[table].filter(s => s.cb !== cb); };
+        return () => {
+          subs[table] = subs[table].filter(s => s.cb !== cb);
+          if (table === "item_costs" && !subs.item_costs.length) clearPrivateCosts();
+        };
       },
     };
     return api;
@@ -370,6 +467,11 @@
   }
   const db = {
     collection,
+    setItemCost: saveItemCost,
+    async getItemCosts(){
+      const result=await fetchCostRows();
+      return result.data.map(row=>toDoc("item_costs",row));
+    },
     // Inclusive Melbourne business dates. Sales: id/createdAt/day/studio,
     // customerName/lines/total/itemCount/method/note/voided. Visits: id/at/day/
     // studio. Notes: id/at/day/studio/body/kind/done/stewardEmail. Nullable fields
@@ -377,16 +479,23 @@
     // imported daily totals, cache changes or database writes are involved.
     async getReports(options={}){
       if(!options || typeof options!=="object" || Array.isArray(options))throw reportError("Choose a valid report date range and studio.","invalid_argument");
-      const {from,to,studio="all"}=options;
+      const {from,to,studio="all",includeCosts=false}=options;
       if(!reportDateValid(from) || !reportDateValid(to) || from>to
         || typeof studio!=="string" || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(studio)){
         throw reportError("Choose a valid report date range and studio.","invalid_argument");
       }
       if(!steward?.id)throw reportError("Sign in to load reports.","invalid_argument");
+      if(includeCosts && !isCostAdmin())throw reportError("Only a signed-in admin can access item costs.","invalid_argument");
+      const epoch=costEpoch;
       const range={from,to,studio,start:reportBusinessDayStart(Date.parse(`${from}T00:00:00.000Z`)),
         end:reportBusinessDayStart(Date.parse(`${to}T00:00:00.000Z`)+86400000)};
-      const [sales,visits,notes]=await Promise.all(["sales","visits","notes"].map(table=>fetchReportTable(table,range)));
-      return {sales,visits,notes};
+      const [sales,visits,notes,costs]=await Promise.all([
+        ...["sales","visits","notes"].map(table=>fetchReportTable(table,range)),
+        includeCosts ? db.getItemCosts().then(itemCosts=>({itemCosts}),()=>({itemCosts:null,costError:"Costs could not be loaded. Reload the report after checking admin access and the item-cost migration."})) : null,
+      ]);
+      const result={sales,visits,notes};
+      if(includeCosts && epoch===costEpoch && isCostAdmin()) Object.assign(result,costs);
+      return result;
     },
     async getStoreProductPhoto(itemId){
       if(!photoUuid.test(itemId))throw photoError("Invalid product.");
@@ -490,7 +599,7 @@
   };
 
   /* ---------- sign-in gate ---------- */
-  let steward = null;
+  let steward = null, authCheckVersion = 0;
   const ready = new Promise(resolve => { window.__gsReady = resolve; });
 
   function gate(html){
@@ -533,11 +642,12 @@
   }
 
   async function check(session){
-    if (!session) { askEmail(); return; }
+    const version=++authCheckVersion;
+    if (!session) { setSteward(null); askEmail(); return; }
     const { data, error } = await sb.from("stewards").select("*").eq("email", session.user.email.toLowerCase()).maybeSingle();
-    if (error || !data) { notAllowed(session.user.email); return; }
-    steward = { id: session.user.id, email: session.user.email, name: data.name || "", role: data.role || "steward" };
-    window.GS_STEWARD = steward;
+    if (version!==authCheckVersion) return; // a newer sign-out/account change wins
+    if (error || !data) { setSteward(null); notAllowed(session.user.email); return; }
+    setSteward({ id: session.user.id, email: session.user.email, name: data.name || "", role: data.role || "steward" });
     closeGate();
     window.__gsReady();
   }
@@ -547,14 +657,16 @@
   if (openMode) {
     if (Number.isFinite(openUntil)) setTimeout(() => location.reload(), Math.max(0, openUntil - Date.now()));
     // Open mode: no sign-in. The counter is whoever has the link.
-    steward = { id: null, email: "", name: "", role: "admin" };
-    window.GS_STEWARD = steward;
+    setSteward({ id: null, email: "", name: "", role: "admin" });
     window.__gsReady();
   } else {
     sb.auth.getSession().then(({ data }) => check(data.session));
     sb.auth.onAuthStateChange((event, session) => {
-      if (event === "SIGNED_IN") setTimeout(() => check(session), 0);
-      if (event === "SIGNED_OUT") { steward = null; location.reload(); }
+      if (["SIGNED_IN","TOKEN_REFRESHED","USER_UPDATED"].includes(event)) setTimeout(() => check(session), 0);
+      if (event === "SIGNED_OUT") { authCheckVersion++; setSteward(null); location.reload(); }
+    });
+    document.addEventListener("visibilitychange",()=>{
+      if(document.visibilityState==="visible" && isCostAdmin()) sb.auth.getSession().then(({data})=>check(data.session));
     });
   }
 
@@ -562,8 +674,8 @@
     id: async () => (steward ? steward.id : null),
     me: async () => steward,
     can: async () => true,          // the allow list and RLS decide; refused writes surface as errors
-    canEdit: async () => steward && steward.role === "admin",
-    isOwner: async () => steward && steward.role === "admin",
+    canEdit: async () => isCostAdmin(),
+    isOwner: async () => isCostAdmin(),
   };
 
   window.claude = {

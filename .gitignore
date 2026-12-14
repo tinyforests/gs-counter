@@ -8,5 +8,6 @@ dist/
 
 # Real customer imports stay local, never in public source.
 private-import/
+supabase/.temp/
 migrate-notion.sql
 migrate/notion-data.json

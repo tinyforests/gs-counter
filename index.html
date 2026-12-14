@@ -258,11 +258,11 @@ label.field span,.stats span{font-family:var(--mono);font-size:11px;text-transfo
 </style>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
 <script src="config.js"></script>
-<script src="backend.js?v=5eb6579ec223"></script>
+<script src="backend.js?v=counter-costs-20261214"></script>
 <script src="plant-species.js"></script>
 <script src="plant-picker.js"></script>
 <script src="product-photos.js?v=86f72e8bd476"></script>
-<script src="reports.js?v=5642505e84a5"></script>
+<script src="reports.js?v=counter-costs-20261214"></script>
 <script>
 window.addEventListener("error", e => {
   const app = document.getElementById("app");
@@ -291,6 +291,8 @@ window.addEventListener("error", e => {
 
   const S = {
     db: null, dbReady: false, dbFailed: false, canWrite: true, uid: null,
+    canViewCosts: false, costs: {}, costsReady: false, costsError: "", costUnsubscribe: null,
+    costDrafts: {}, costQuery: "", costLimit: 50, costSaving: false, costMessage: "",
     stewardEmail: "", stewardName: "",
     downloads: null,
     view: "sale", step: 0,
@@ -536,9 +538,11 @@ window.addEventListener("error", e => {
       try { S.uid = await user.id(); } catch(e){}
       try { const me = await user.me(); S.stewardEmail = (me && me.email) || ""; S.stewardName = (me && me.name) || ""; } catch(e){}
       try { const c = await user.can("data.write"); if (c === false) S.canWrite = false; } catch(e){}
+      try { S.canViewCosts = !!(S.uid && await user.isOwner()); } catch(e){}
     }
     if (!db) { S.dbFailed = true; render(); return; }
     S.db = db;
+    subscribeCosts();
     try {await db.reconcileStockChanges();}catch(e){toast("A stock change is awaiting confirmation. Retry it before making another adjustment to that item.");}
     db.collection("items").onSnapshot(snap => {
       const all = snap.docs.map(d => ({ id: d.id, ...d.data() }));
@@ -605,7 +609,7 @@ window.addEventListener("error", e => {
       || (S.view === "stock" && ["nName", "nPrice", "nSize", "nPlantFind"].includes(focused));
     const typing = (S.studio && S.view === "sale" && (S.step === 1 || S.step === 3))
       || offList
-      || (S.view === "stock" && (S.stockMode === "count" || S.editItem))
+      || (S.view === "stock" && (S.stockMode === "count" || S.stockMode === "costs" || S.editItem))
       || S.view === "note" || S.view === "newsletter" || S.view === "reports" || (S.view === "orders" && S.storeOrderEdit);
     if (typing) renderChrome(); else render();
   }
@@ -664,8 +668,115 @@ window.addEventListener("error", e => {
       return;
     }
     window.GSReports.mount(document.getElementById("reportsPanel"), {
-      db: S.db, studios: ALL_STUDIOS, currentStudio: S.studio, downloads: S.downloads
+      db: S.db, studios: ALL_STUDIOS, currentStudio: S.studio, downloads: S.downloads, canViewCosts: S.canViewCosts
     });
+  }
+
+  function subscribeCosts(){
+    if(!S.db || !S.canViewCosts || S.costUnsubscribe)return;
+    S.costsReady=false;S.costsError="";
+    S.costUnsubscribe=S.db.collection("item_costs").onSnapshot(snap=>{
+      S.costs=Object.fromEntries(snap.docs.map(d=>[d.id,d.data().unitCost]));
+      S.costsReady=true;S.costsError="";refreshCostControls();safeRender();
+    },()=>{
+      S.costs={};S.costsReady=false;S.costsError="Costs could not be loaded. Retry after checking admin access and the item-cost migration.";
+      refreshCostControls();safeRender();
+    });
+  }
+  function refreshCostControls(){
+    if(S.view!=="stock")return;
+    if(S.stockMode==="costs"&&!S.costSaving){
+      const focused=document.activeElement?.dataset.bulkCost;
+      const position=document.activeElement?.selectionStart;
+      renderCosts();
+      if(focused){const input=$app.querySelector(`[data-bulk-cost="${focused}"]`);input?.focus();if(input&&typeof position==="number")input.setSelectionRange(position,position);}
+    }else if(S.editItem){
+      const current=$app.querySelector("[data-item-cost]"),item=S.items.find(i=>i.id===S.editItem);
+      if(current&&item&&!current.querySelector("[data-cost-input]")){current.outerHTML=costEditor(item);wireItemEditor();}
+      else if(current){
+        current.querySelector("[data-cost-input]").disabled=!S.costsReady;
+        const save=current.querySelector("[data-save-cost]");save.disabled=!S.costsReady||save.dataset.saving==="true";
+        if(!S.costsReady)current.querySelector("[data-cost-message]").textContent=S.costsError;
+      }
+    }
+  }
+  window.addEventListener("gs-cost-access",event=>{
+    S.canViewCosts=event.detail?.allowed===true;
+    if(!S.canViewCosts){
+      const stop=S.costUnsubscribe;S.costUnsubscribe=null;stop?.();
+      S.costs={};S.costDrafts={};S.costsReady=false;S.costsError="";
+      S.costMessage="";S.costQuery="";
+      if(S.stockMode==="costs")S.stockMode=null;
+      if(S.db)render(); // revoke immediately, even while an editor has focus
+    }else if(S.db){subscribeCosts();safeRender();}
+  });
+  function parseCost(raw){
+    const value=String(raw??"").trim();
+    if(!/^\d+(?:\.\d{1,2})?$/.test(value))return null;
+    const cost=Number(value);return Number.isFinite(cost)&&cost<=99999999.99?cost:null;
+  }
+  const hasCost=id=>S.costsReady&&Object.prototype.hasOwnProperty.call(S.costs,id);
+  function marginText(price,cost){
+    const margin=window.GSReports?.unitMargin(price,cost);
+    return margin?`Unit margin ${money(margin.margin)} · ${margin.percentage===null?"percentage unavailable at a zero price":margin.percentage.toFixed(1)+"%"} (ex GST)`:"Enter a cost to see the unit margin.";
+  }
+  async function retryCosts(){
+    if(!S.canViewCosts)return;
+    S.costsReady=false;S.costsError="";
+    await S.db.collection("item_costs").refresh();
+    if(S.view==="stock")render();
+  }
+  function costEditor(i){
+    if(!S.canViewCosts)return "";
+    if(!S.costsReady)return `<div data-item-cost><p class="note">${esc(S.costsError||"Loading private costs…")}</p><button class="btn ghost" type="button" data-retry-costs>Retry costs</button></div>`;
+    const value=Object.prototype.hasOwnProperty.call(S.costDrafts,i.id)?S.costDrafts[i.id]:(hasCost(i.id)?String(S.costs[i.id]):"");
+    return `<section data-item-cost aria-label="Private item cost" style="margin-top:20px">
+      <label class="field"><span>Cost (ex GST) · admin only</span><input class="small" data-cost-input inputmode="decimal" value="${esc(value)}" placeholder="Not entered"></label>
+      <p class="note" data-cost-margin>${esc(marginText(Number(i.price),parseCost(value)))}</p>
+      <button class="btn ghost" type="button" data-save-cost>Save cost</button>
+      <p class="note" data-cost-message>Save the current purchase cost separately from item details. Blank means unknown; enter 0 only for a genuine zero cost. Changing it also changes past margin estimates.</p>
+    </section>`;
+  }
+  function renderCosts(){
+    if(!S.canViewCosts){S.stockMode=null;return renderStock();}
+    const missing=S.items.filter(i=>!hasCost(i.id));
+    const query=S.costQuery.trim().toLowerCase();
+    const filtered=missing.filter(i=>[i.name,i.sku,i.scientificName].join(" ").toLowerCase().includes(query));
+    $app.innerHTML=`<h2>Fill missing costs</h2><p class="lede">Purchase costs excluding GST. Only signed-in admins can see or change them.</p>
+      <div class="actions"><button class="btn ghost" id="backFromCosts">Back to stock</button><button class="btn ghost" id="retryCosts">Reload costs</button></div>
+      ${!S.costsReady?`<p role="status" class="note">${esc(S.costsError||"Loading private costs…")}</p>`:`
+      <p class="note">${missing.length} active items have no cost. Blank fields stay unknown. Enter 0 only when the item genuinely cost nothing. Saved costs also change historical margin estimates.</p>
+      <label class="field"><span>Find an item without a cost</span><input id="costFind" type="search" value="${esc(S.costQuery)}" placeholder="Name or tag number" ${S.costSaving?"disabled":""}></label>
+      <div>${filtered.slice(0,S.costLimit).map(i=>`<div class="item-edit" data-cost-row="${esc(i.id)}"><strong>${esc(i.name)}${i.sku?" · "+esc(i.sku):""}</strong>
+        <p class="note">Retail ${money(i.price)} including GST</p>
+        <label class="field"><span>Cost (ex GST)</span><input inputmode="decimal" data-bulk-cost="${esc(i.id)}" value="${esc(S.costDrafts[i.id]??"")}" placeholder="Not entered" ${S.costSaving?"disabled":""}></label>
+        <p class="note" data-bulk-margin>${esc(marginText(Number(i.price),parseCost(S.costDrafts[i.id])))}</p></div>`).join("")||'<p class="empty">No missing costs match.</p>'}</div>
+      <p class="note">Showing ${Math.min(filtered.length,S.costLimit)} of ${filtered.length} matching items. Entered values stay here until saved or you sign out.</p>
+      ${filtered.length>S.costLimit?'<button class="btn ghost" id="moreCosts">Show 50 more</button>':""}
+      <div class="actions"><button class="btn" id="saveCosts" ${S.costSaving?"disabled":""}>${S.costSaving?"Saving…":"Save entered costs"}</button></div>`}
+      <p class="note" role="status" id="costMessage">${esc(S.costMessage)}</p>`;
+    document.getElementById("backFromCosts").onclick=()=>{S.stockMode=null;render();};
+    document.getElementById("retryCosts").onclick=retryCosts;
+    const find=document.getElementById("costFind");
+    if(find)find.oninput=()=>{S.costQuery=find.value;S.costLimit=50;render();const next=document.getElementById("costFind");next.focus();};
+    const more=document.getElementById("moreCosts");if(more)more.onclick=()=>{S.costLimit+=50;render();};
+    $app.querySelectorAll("[data-bulk-cost]").forEach(input=>input.oninput=()=>{
+      const id=input.dataset.bulkCost;S.costDrafts[id]=input.value;
+      input.closest("[data-cost-row]").querySelector("[data-bulk-margin]").textContent=marginText(Number(S.items.find(i=>i.id===id).price),parseCost(input.value));
+    });
+    const save=document.getElementById("saveCosts");if(save)save.onclick=async()=>{
+      if(S.costSaving||!S.canViewCosts||!S.costsReady)return;
+      const entries=Object.entries(S.costDrafts).filter(([id,raw])=>String(raw).trim()!==""&&S.items.some(i=>i.id===id));
+      if(!entries.length){S.costMessage="Enter at least one cost.";render();return;}
+      if(entries.some(([,raw])=>parseCost(raw)===null)){S.costMessage="Each cost must be zero or more with at most two decimal places. Nothing was saved.";render();return;}
+      S.costSaving=true;S.costMessage="";render();let saved=0,failed=0;
+      for(const [id,raw] of entries){
+        if(!S.canViewCosts)break;
+        try{await S.db.setItemCost(id,parseCost(raw));delete S.costDrafts[id];saved++;}catch(_){failed++;}
+      }
+      S.costSaving=false;
+      if(S.canViewCosts){S.costMessage=`${saved} cost${saved===1?"":"s"} saved.${failed?` ${failed} could not be saved; those entries are retained for retry.`:""}`;render();}
+    };
   }
 
   function renderStudioPick(){
@@ -1417,6 +1528,7 @@ window.addEventListener("error", e => {
 
   function renderStock(){
     if (S.stockMode === "count") return renderStocktake();
+    if (S.stockMode === "costs") return renderCosts();
 
     const low = lowItems();
     const tracked = S.items.filter(i => onHand(i) !== null);
@@ -1436,7 +1548,7 @@ window.addEventListener("error", e => {
 
     $app.innerHTML = `
       <h2>Stock${ONE_STUDIO ? "" : " at " + esc(studioName(S.studio))}</h2>
-      <p class="lede">Everything you sell, what it costs and how many are left. Tap an item to change its name, price or tag number.</p>
+      <p class="lede">Everything you sell, its retail price and how many are left. Tap an item to change its name, price or tag number.</p>
       <div class="stats">
         <div><b>${units}</b><span>units on hand</span></div>
         <div><b>${money(value)}</b><span>at retail</span></div>
@@ -1449,6 +1561,7 @@ window.addEventListener("error", e => {
         <button class="btn" id="startCount">Do a stocktake</button>
       </div>` : ""}
       <p class="note">${lastCount ? `Last counted ${new Date(lastCount.at).toLocaleDateString("en-AU",{day:"numeric",month:"short",year:"numeric"})}.` : "No stocktake recorded here yet."}</p>
+      ${S.canViewCosts?`<div class="actions"><button class="btn ghost" id="missingCosts">${S.costsReady?`Fill missing costs (${S.items.filter(i=>!hasCost(i.id)).length})`:"Private item costs"}</button></div>`:""}
 
       <div class="actions" style="margin-top:22px" role="group" aria-label="Stock category">
         <button class="chip" data-stock-filter="all" aria-pressed="${S.stockFilter === 'all'}">All items (${S.items.length})</button>
@@ -1483,6 +1596,7 @@ window.addEventListener("error", e => {
       ${S.downloads && tracked.length ? `<div class="actions"><button class="btn ghost wide" id="csv">Download stock as CSV</button></div>` : ""}`;
 
     const $find = document.getElementById("itemFind");
+    const $costs=document.getElementById("missingCosts");if($costs)$costs.onclick=()=>{S.stockMode="costs";S.costMessage="";render();};
     $app.querySelectorAll('[data-stock-filter]').forEach(button => button.onclick = () => {
       S.stockFilter = button.dataset.stockFilter; S.editItem = null; render();
     });
@@ -1588,6 +1702,7 @@ window.addEventListener("error", e => {
           <button class="btn" data-save="${esc(i.id)}">Save</button>
         </div>
         <p class="note">Changing the price only affects sales from now on. Removing hides it from the counter; past sales keep it.</p>
+        ${costEditor(i)}
         ${S.canWrite && !i.scientificName ? '<section data-product-photo hidden></section>' : ''}
       </div>`;
   }
@@ -1597,6 +1712,20 @@ window.addEventListener("error", e => {
     if (!panel) return;
     const id = panel.dataset.edit;
     const val = f => (panel.querySelector(`[data-f="${f}"]`) || {}).value;
+    const costInput=panel.querySelector("[data-cost-input]"),costSave=panel.querySelector("[data-save-cost]");
+    const retry=panel.querySelector("[data-retry-costs]");if(retry)retry.onclick=retryCosts;
+    if(costInput){
+      const update=()=>{S.costDrafts[id]=costInput.value;panel.querySelector("[data-cost-margin]").textContent=marginText(Number(val("price")),parseCost(costInput.value));};
+      costInput.oninput=update;panel.querySelector('[data-f="price"]').addEventListener("input",update);
+      costSave.onclick=async()=>{
+        const value=parseCost(costInput.value),message=panel.querySelector("[data-cost-message]");
+        if(value===null){message.textContent="Enter a cost of zero or more with at most two decimal places. Blank stays unknown.";return;}
+        costSave.disabled=true;costSave.dataset.saving="true";
+        try{await S.db.setItemCost(id,value);delete S.costDrafts[id];message.textContent="Current cost saved.";}
+        catch(_){message.textContent="Cost was not confirmed. Your entry is retained; retry the same value.";}
+        finally{costSave.dataset.saving="false";costSave.disabled=!S.costsReady;}
+      };
+    }
     if (window.GSProductPhotos) window.GSProductPhotos.mount(panel.querySelector('[data-product-photo]'), {
       item: S.items.find(item => item.id === id), canWrite: S.canWrite, db: S.db,
     });
