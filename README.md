@@ -1,6 +1,6 @@
 # G&S Counter
 
-**Access:** steward sign-in, no expiry. Stewards sign in once per iPad with a 6-digit emailed code (the email also carries a link, which only works on the device that taps it first) and stay signed in; only emails in the `stewards` table can read or write anything. The old time-bounded soft-launch policies were removed on 3 December 2026 — they had been extended five times and kept taking the counter down silently when they lapsed. Nothing expires now.
+**Access:** steward sign-in, no expiry. Stewards sign in once per iPad with a emailed sign-in code (8 digits) (the email also carries a link, which only works on the device that taps it first) and stay signed in; only emails in the `stewards` table can read or write anything. The old time-bounded soft-launch policies were removed on 3 December 2026 — they had been extended five times and kept taking the counter down silently when they lapsed. Nothing expires now.
 
 Studio sales and stock for Gardener & Son.
 

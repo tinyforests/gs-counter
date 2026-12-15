@@ -11,7 +11,7 @@ const sbClient={from,rpc:async()=>({data:null,error:null}),channel(){const c={on
   auth:{getSession:async()=>({data:{session:null}}),onAuthStateChange(fn){listener=fn;},
     signInWithOtp:async a=>{calls.push(['otp',a.email]);return{error:null};},
     verifyOtp:async a=>{calls.push(['verify',a.email,a.token,a.type]);
-      if(a.token!=='123456')return{data:{},error:{message:'Token has expired or is invalid'}};
+      if(a.token!=='12345678')return{data:{},error:{message:'Token has expired or is invalid'}};
       setTimeout(()=>listener('SIGNED_IN',session),0);return{data:{session},error:null};},
     signOut:async()=>({error:null})}};
 const html=fs.readFileSync(path+'index.html','utf8').replace(/<script src="https:\/\/cdn[^"]*"><\/script>/,'').replace('<script src="config.js"></script>','')
@@ -31,8 +31,8 @@ const d=dom.window.document, wait=ms=>new Promise(r=>setTimeout(r,ms));
   d.getElementById('gsCode').value='111111'; d.getElementById('gsVerify').click(); await wait(50);
   assert.match(d.getElementById('gsMsg').textContent,/didn't work/);
   assert.ok(d.getElementById('gsGate'),'wrong code keeps the gate');
-  d.getElementById('gsCode').value='123 456'; d.getElementById('gsVerify').click(); await wait(150);
-  assert.deepEqual(calls.at(-1),['verify','natasha@gardenerandson.com','123456','email']);
+  d.getElementById('gsCode').value='1234 5678'; d.getElementById('gsVerify').click(); await wait(150);
+  assert.deepEqual(calls.at(-1),['verify','natasha@gardenerandson.com','12345678','email']);
   assert.equal(d.getElementById('gsGate'),null,'right code opens the counter');
   assert.equal(dom.window.GS_STEWARD.email,'natasha@gardenerandson.com');
   console.log('signin-code: ok');

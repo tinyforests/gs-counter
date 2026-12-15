@@ -505,7 +505,7 @@
     gate(`
       <div class="brand">Gardener <em>&amp;</em> Son</div>
       <h1>The counter.</h1>
-      <p class="lede">${msg || "Sign in with your studio email. We'll email you a 6-digit code — type it here and this device stays signed in."}</p>
+      <p class="lede">${msg || "Sign in with your studio email. We'll email you a sign-in code — type it here and this device stays signed in."}</p>
       <label class="field"><span>Email</span><input class="big" id="gsEmail" type="email" inputmode="email" autocomplete="email" placeholder="you@gardenerandson.com"></label>
       <div class="actions"><button class="btn wide" id="gsSend">Email me a code</button></div>
       <p class="note" id="gsMsg"></p>`);
@@ -533,7 +533,7 @@
       <div class="brand">Gardener <em>&amp;</em> Son</div>
       <h1>Check your email.</h1>
       <p class="lede">We've sent a code to <strong>${email.replace(/[&<>"']/g, "")}</strong>. It can take a minute or two — check spam if it isn't there.</p>
-      <label class="field"><span>Code</span><input class="big" id="gsCode" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="10" placeholder="123456" style="letter-spacing:.3em;font-variant-numeric:tabular-nums"></label>
+      <label class="field"><span>Code</span><input class="big" id="gsCode" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="10" placeholder="12345678" style="letter-spacing:.3em;font-variant-numeric:tabular-nums"></label>
       <div class="actions"><button class="btn wide" id="gsVerify">Sign in</button></div>
       <p class="note" id="gsMsg"></p>
       <div class="actions"><button class="btn ghost wide" id="gsBack">Send a new code</button></div>`);
@@ -541,7 +541,7 @@
     const verify = async () => {
       if ($v.disabled) return;
       const token = $c.value.replace(/\D/g, "");
-      if (token.length < 6) { $m.textContent = "The code is 6 digits."; return; }
+      if (token.length < 6) { $m.textContent = "Type the whole code from the email."; return; }
       $v.disabled = true; $v.textContent = "Checking…";
       const { error } = await sb.auth.verifyOtp({ email, token, type: "email" });
       $v.disabled = false; $v.textContent = "Sign in";
@@ -555,7 +555,8 @@
     };
     $v.onclick = verify;
     $c.onkeydown = e => { if (e.key === "Enter") verify(); };
-    $c.oninput = () => { if ($c.value.replace(/\D/g, "").length === 6) verify(); };
+    // Supabase is set to 8-digit codes; submit once a full code is in.
+    $c.oninput = () => { if ($c.value.replace(/\D/g, "").length === 8) verify(); };
     document.getElementById("gsBack").onclick = () => askEmail(null, email);
     setTimeout(() => $c.focus(), 40);
   }
