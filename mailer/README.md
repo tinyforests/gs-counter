@@ -3,7 +3,7 @@
 Live deployment: https://counter.gardenerandson.com/
 Supabase: etusezzqkjvbyackadag (Sydney).
 Initial steward/admin: tyson@gardenerandson.com.
-Sender: hello@gardenerandson.com, via GmailApp from the account that owns the script (hello@lundbech.me), where it is a verified "Send mail as" alias. Changed 15 Dec 2026 because MailApp mail went out as hello@lundbech.me and landed in spam. After pasting `Code.gs` into the live project, run `approveSender` by hand and approve the Gmail permission in the same sitting; see the header comment in `Code.gs`.
+Sender: still MailApp from hello@lundbech.me (shown as "Gardener & Son" since 15 Dec 2026), so mail can land in spam. The switch to hello@gardenerandson.com is ready in `Code.gmail.gs`: paste it into the live project, Run `approveSender`, and approve the Gmail permission in the same sitting. It can't be approved from Claude's browser pane, because Google's permission popup needs a person's click.
 
 Since 15 Dec 2026 each email carries the 6-digit code (outbox.code, cleared with token_hash) as well as the link; see migrations/20261215_signin_code.sql.
 Apps Script: https://script.google.com/home/projects/1wTo_dR8xqxULRrrlOOkFuLC-ExNzG1qhf8qDb4KTau0ZMMq9HH7I0WCc/edit
