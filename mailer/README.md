@@ -3,7 +3,9 @@
 Live deployment: https://counter.gardenerandson.com/
 Supabase: etusezzqkjvbyackadag (Sydney).
 Initial steward/admin: tyson@gardenerandson.com.
-Workspace sender: hello@lundbech.me — the account that owns the script. Sending uses MailApp, which cannot set a sender, so links do not come from hello@gardenerandson.com and sometimes land in spam. This is a known fault, left in place deliberately; the header comment in `Code.gs` explains what changing it costs and why a GmailApp version must not be pasted in without someone present to approve the scope. hello@gardenerandson.com is already a verified "Send mail as" alias on that account, and the default, so only steps 2 and 3 in that comment remain.
+Sender: hello@gardenerandson.com, via GmailApp from the account that owns the script (hello@lundbech.me), where it is a verified "Send mail as" alias. Changed 15 Dec 2026 because MailApp mail went out as hello@lundbech.me and landed in spam. After pasting `Code.gs` into the live project, run `approveSender` by hand and approve the Gmail permission in the same sitting; see the header comment in `Code.gs`.
+
+Since 15 Dec 2026 each email carries the 6-digit code (outbox.code, cleared with token_hash) as well as the link; see migrations/20261215_signin_code.sql.
 Apps Script: https://script.google.com/home/projects/1wTo_dR8xqxULRrrlOOkFuLC-ExNzG1qhf8qDb4KTau0ZMMq9HH7I0WCc/edit
 
 The enabled Supabase Send Email hook calls public.counter_send_email. It checks the steward list and queues auth emails in the private counter_mail schema. The Apps Script deliverCounterMail trigger polls once a minute using a dedicated credential in Script Properties. Only its SHA-256 digest is stored in counter_mail.config. The script has no service-role key and no access to sales, stock, or customer records.

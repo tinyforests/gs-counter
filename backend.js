@@ -501,26 +501,63 @@
   }
   const closeGate = () => { const el = document.getElementById("gsGate"); if (el) el.remove(); };
 
-  function askEmail(msg){
+  function askEmail(msg, presetEmail){
     gate(`
       <div class="brand">Gardener <em>&amp;</em> Son</div>
       <h1>The counter.</h1>
-      <p class="lede">${msg || "Sign in with your studio email. We'll send a link — tap it on this device and you'll stay signed in."}</p>
+      <p class="lede">${msg || "Sign in with your studio email. We'll email you a 6-digit code — type it here and this device stays signed in."}</p>
       <label class="field"><span>Email</span><input class="big" id="gsEmail" type="email" inputmode="email" autocomplete="email" placeholder="you@gardenerandson.com"></label>
-      <div class="actions"><button class="btn wide" id="gsSend">Send me a link</button></div>
+      <div class="actions"><button class="btn wide" id="gsSend">Email me a code</button></div>
       <p class="note" id="gsMsg"></p>`);
     const $e = document.getElementById("gsEmail"), $b = document.getElementById("gsSend"), $m = document.getElementById("gsMsg");
+    if (presetEmail) $e.value = presetEmail;
     const send = async () => {
-      const email = $e.value.trim();
+      const email = $e.value.trim().toLowerCase();
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { $m.textContent = "That email doesn't look right."; return; }
       $b.disabled = true; $b.textContent = "Sending…";
       const { error } = await sb.auth.signInWithOtp({ email, options: { emailRedirectTo: window.location.origin + window.location.pathname } });
-      $b.disabled = false; $b.textContent = "Send me a link";
-      $m.textContent = error ? ("Couldn't send it: " + error.message) : "Link requested. Allow a minute or two for delivery, then check your inbox and tap the link on this device.";
+      $b.disabled = false; $b.textContent = "Email me a code";
+      if (error) { $m.textContent = "Couldn't send it: " + error.message; return; }
+      askCode(email);
     };
     $b.onclick = send;
     $e.onkeydown = e => { if (e.key === "Enter") send(); };
     setTimeout(() => $e.focus(), 40);
+  }
+
+  // Code entry. The code works whichever device the email is opened on; the
+  // link in the same email still works too, but only on the device that taps
+  // it first — which is what kept failing on 15 Dec.
+  function askCode(email){
+    gate(`
+      <div class="brand">Gardener <em>&amp;</em> Son</div>
+      <h1>Check your email.</h1>
+      <p class="lede">We've sent a code to <strong>${email.replace(/[&<>"']/g, "")}</strong>. It can take a minute or two — check spam if it isn't there.</p>
+      <label class="field"><span>Code</span><input class="big" id="gsCode" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="10" placeholder="123456" style="letter-spacing:.3em;font-variant-numeric:tabular-nums"></label>
+      <div class="actions"><button class="btn wide" id="gsVerify">Sign in</button></div>
+      <p class="note" id="gsMsg"></p>
+      <div class="actions"><button class="btn ghost wide" id="gsBack">Send a new code</button></div>`);
+    const $c = document.getElementById("gsCode"), $v = document.getElementById("gsVerify"), $m = document.getElementById("gsMsg");
+    const verify = async () => {
+      if ($v.disabled) return;
+      const token = $c.value.replace(/\D/g, "");
+      if (token.length < 6) { $m.textContent = "The code is 6 digits."; return; }
+      $v.disabled = true; $v.textContent = "Checking…";
+      const { error } = await sb.auth.verifyOtp({ email, token, type: "email" });
+      $v.disabled = false; $v.textContent = "Sign in";
+      if (error) {
+        $m.textContent = /expired|invalid/i.test(error.message)
+          ? "That code didn't work. Use the newest email — asking again cancels the earlier code."
+          : "Couldn't sign in: " + error.message;
+        return;
+      }
+      // onAuthStateChange("SIGNED_IN") runs check() and closes the gate.
+    };
+    $v.onclick = verify;
+    $c.onkeydown = e => { if (e.key === "Enter") verify(); };
+    $c.oninput = () => { if ($c.value.replace(/\D/g, "").length === 6) verify(); };
+    document.getElementById("gsBack").onclick = () => askEmail(null, email);
+    setTimeout(() => $c.focus(), 40);
   }
 
   function notAllowed(email){

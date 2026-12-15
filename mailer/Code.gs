@@ -5,31 +5,36 @@
 const COUNTER_URL = 'https://counter.gardenerandson.com/';
 const SUPABASE_URL = 'https://etusezzqkjvbyackadag.supabase.co';
 const PUBLIC_API_KEY = 'sb_publishable_l39cEER1HlCOOZ_rBXS9HQ_EElvijk5';
-/** SENDER IS DELIBERATELY NOT SET, AND THIS FILE DELIBERATELY DOES NOT MENTION
- *  GmailApp ANYWHERE.
+/** SENDER: hello@gardenerandson.com, via GmailApp (changed 15 Dec 2026).
  *
- *  Mail goes out as the account that owns this script (hello@lundbech.me), not
- *  as hello@gardenerandson.com, and sometimes lands in spam. That is a known
- *  cosmetic fault, kept on purpose, because the cure was worse:
+ *  MailApp could not set a sender, so sign-in mail went out as
+ *  hello@lundbech.me ("Cabin Fever") and landed in spam. GmailApp can, but it
+ *  needs the https://mail.google.com/ scope, and Apps Script will not use a new
+ *  scope until a person approves it by hand. Until then every run still says
+ *  "Completed" while mail sits at state=pending (this took the mailer down for
+ *  two hours on 5 Dec).
  *
- *  MailApp cannot set a sender. Only GmailApp can, and GmailApp requires the
- *  https://mail.google.com/ scope — read, send and permanently delete all mail
- *  on the account. Apps Script works out required scopes statically over the
- *  whole file, so a single GmailApp reference anywhere in it, even in a helper
- *  nobody calls, demands that scope from the minute trigger too. On 5 Dec that
- *  took the mailer down for two hours: every execution still reported
- *  Completed while jobs sat at state=pending and expired after five retries.
- *
- *  To switch senders, all of these have to be true at once:
- *    1. hello@gardenerandson.com is a verified "Send mail as" alias on the
- *       owning account (it already is, and is the default).
- *    2. The send uses GmailApp.sendEmail(to, subject, body, {from: SENDER}).
- *    3. Somebody runs a function by hand in the editor and approves the new
- *       scope. Nothing works until this happens, and nothing says so clearly,
- *       because deliverCounterMail catches its own send errors.
- *  Step 3 is a person's decision, not a deployment step. Do not paste a
- *  GmailApp version into the live project unless that person is there to click
- *  through it in the same sitting. */
+ *  So when this file is pasted into the live project, in the same sitting:
+ *    1. Save.
+ *    2. Pick approveSender in the function menu and press Run.
+ *    3. Approve the Google permissions prompt (Advanced → Go to project if
+ *       Google warns about an unverified app).
+ *    4. The log should say "Sender ready: hello@gardenerandson.com".
+ *  hello@gardenerandson.com must stay a verified "Send mail as" alias on the
+ *  owning account (it is, and is the default). */
+const SENDER = 'hello@gardenerandson.com';
+const SENDER_NAME = 'Gardener & Son';
+
+/** Run by hand once after pasting this file in. Approves the Gmail scope and
+ *  checks the alias is there. Sends nothing. */
+function approveSender() {
+  const aliases = GmailApp.getAliases();
+  const own = Session.getEffectiveUser().getEmail();
+  if (own !== SENDER && aliases.indexOf(SENDER) < 0) {
+    throw new Error(SENDER + ' is not a Send-mail-as alias on ' + own);
+  }
+  console.log('Sender ready: ' + SENDER);
+}
 
 /** Run once yourself, approve Google permissions, and retain the execution log. */
 
@@ -68,14 +73,23 @@ function counterRpc_(name, payload) {
 function counterMessage_(job) {
   if (!['signup', 'magiclink', 'recovery', 'invite'].includes(job.action)) throw new Error('Unsupported email action');
   if (!/^[a-f0-9]+$/i.test(job.token_hash) || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(job.email)) throw new Error('Invalid mail job');
+  const code = job.code && /^[0-9]{6,10}$/.test(job.code) ? job.code : '';
   const url = SUPABASE_URL + '/auth/v1/verify?token=' + encodeURIComponent(job.token_hash) +
     '&type=' + encodeURIComponent(job.action) + '&redirect_to=' + encodeURIComponent(COUNTER_URL);
   const escape = value => value.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-  return {
-    to: job.email, name: 'Gardener & Son — Counter', subject: 'Your G&S Counter sign-in link',
-    body: 'Sign in to the Gardener & Son counter:\n\n' + url + '\n\nIf you did not request this link, ignore this email. Do not forward this link.',
-    htmlBody: '<div style="font-family:Georgia,serif;max-width:520px;margin:32px auto;color:#27352a"><p>Gardener &amp; Son</p><h1>The counter.</h1><p>Use this link to sign in on this device.</p><p style="margin:32px 0"><a style="background:#27352a;color:white;padding:14px 22px;text-decoration:none" href="' + escape(url) + '">Sign in to the counter</a></p><p style="font:13px Arial,sans-serif;color:#666">If you did not request this link, ignore this email. Do not forward this link.</p></div>',
-  };
+  const subject = code ? 'Your G&S Counter code: ' + code : 'Your G&S Counter sign-in link';
+  const body = (code ? 'Your sign-in code for the Gardener & Son counter:\n\n    ' + code +
+      '\n\nType it on the counter screen. It works on any device.\n\nOr tap this link on the device you are signing in on:\n\n'
+    : 'Sign in to the Gardener & Son counter:\n\n') + url +
+    '\n\nIf you did not ask for this, ignore this email. Do not forward it.';
+  const html = '<div style="font-family:Georgia,serif;max-width:520px;margin:32px auto;color:#27352a"><p>Gardener &amp; Son</p><h1>The counter.</h1>' +
+    (code ? '<p>Your sign-in code. Type it on the counter screen; it works whichever device you read this on.</p>' +
+      '<p style="font:600 34px/1.2 Menlo,Consolas,monospace;letter-spacing:8px;margin:24px 0">' + code + '</p>' +
+      '<p style="font:14px Arial,sans-serif;color:#555">Or tap the button on the device you are signing in on.</p>'
+    : '<p>Use this link to sign in on this device.</p>') +
+    '<p style="margin:28px 0"><a style="background:#27352a;color:white;padding:14px 22px;text-decoration:none" href="' + escape(url) + '">Sign in to the counter</a></p>' +
+    '<p style="font:13px Arial,sans-serif;color:#666">If you did not ask for this, ignore this email. Do not forward it.</p></div>';
+  return { to: job.email, subject: subject, body: body, htmlBody: html };
 }
 
 function deliverCounterMail() {
@@ -92,13 +106,15 @@ function deliverCounterMail() {
       let sent = !!props.getProperty(marker);
       if (!sent) {
         try {
-          // MailApp, not GmailApp: see the note at the top of this file.
-          MailApp.sendEmail(counterMessage_(job));
+          // GmailApp so it can send as hello@gardenerandson.com: see the note at the top.
+          const m = counterMessage_(job);
+          GmailApp.sendEmail(m.to, m.subject, m.body, { from: SENDER, name: SENDER_NAME, htmlBody: m.htmlBody });
           sent = true;
           props.setProperty(marker, String(Date.now()));
         } catch (e) {
           // Name the reason. A bare "it will retry" hid a missing Gmail
-          // authorisation for hours on 5 Dec: the run still reported
+          // authorisation for hours on 5 Dec — if this says "permission",
+          // run approveSender by hand: the run still reported
           // "Completed" and the job sat pending. Never log job.to or the
           // message body here — the link in it is a live credential.
           console.warn('An email could not be sent; it will retry. ' + (e && e.message ? e.message : e));
