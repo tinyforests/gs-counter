@@ -445,6 +445,12 @@
         p_expected_hold_version:change.expectedHoldVersion
       },[]);
     },
+    async cancelStoreOrder(change){
+      return atomicRpc("store_cancel_order",{
+        p_operation_id:change.operationId,p_order_id:change.orderId,
+        p_expected_hold_version:change.expectedHoldVersion,p_reason:change.reason,p_refunded:change.refunded===true
+      },["items","sales"]);
+    },
     async retryStockChange(itemId){
       return pendingStock[itemId] ? pendingStockChange(pendingStock[itemId].args) : null;
     },

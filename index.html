@@ -258,7 +258,7 @@ label.field span,.stats span{font-family:var(--mono);font-size:11px;text-transfo
 </style>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
 <script src="config.js"></script>
-<script src="backend.js?v=a1660de776eb"></script>
+<script src="backend.js?v=553e432acfc0"></script>
 <script src="plant-species.js"></script>
 <script src="plant-picker.js"></script>
 <script src="product-photos.js?v=86f72e8bd476"></script>
@@ -685,7 +685,7 @@ window.addEventListener("error", e => {
   const fulfilmentLabel = state => ({unfulfilled:"To prepare",ready_for_pickup:"Ready for collection",collected:"Collected",dispatched:"Dispatched"}[state] || "Status to check");
   const holdKnown = order => typeof order.fulfilment_hold === "boolean" && Number.isSafeInteger(order.fulfilment_hold_version) && order.fulfilment_hold_version >= 0;
   const holdEligible = order => order.status === "paid" && ["unfulfilled","ready_for_pickup"].includes(order.fulfilment_status) && holdKnown(order);
-  const orderChangeLabel = edit => edit.kind === "hold" ? (edit.hold ? "Hold fulfilment" : "Resume fulfilment") : fulfilmentLabel(edit.state);
+  const orderChangeLabel = edit => edit.kind === "cancel" ? "Cancel order" : edit.kind === "hold" ? (edit.hold ? "Hold fulfilment" : "Resume fulfilment") : fulfilmentLabel(edit.state);
   function storeOrderEmailStatus(order){
     const entries=Array.isArray(order.email_delivery)?order.email_delivery:[];
     if(order.status!=="paid"&&!entries.length)return "";
@@ -729,14 +729,15 @@ window.addEventListener("error", e => {
     const holdEvents=Array.isArray(order.fulfilment_hold_events)?order.fulfilment_hold_events:[];
     const shipping=[address.line1,address.line2,[address.city,address.state,address.postcode].filter(Boolean).join(" "),address.country].filter(Boolean);
     const when=new Date(order.created_at).toLocaleString("en-AU",{dateStyle:"medium",timeStyle:"short"});
-    const payment=paid ? "Paid" : order.status==="failed" ? "Payment failed" : "Payment confirmation needed";
+    const payment=paid ? "Paid" : order.status==="cancelled" ? "Cancelled" : order.status==="failed" ? "Payment failed" : "Payment confirmation needed";
     return `<article class="banner store-order" data-order="${esc(order.id)}">
       <h2>${esc(customer.name||"Store customer")} · ${order.fulfilment==="shipping"?"Postage":"Auburn collection"}</h2>
       <p class="note">${esc(when)}<br>Order ${esc(order.id)}</p>
       <p><strong>${payment}${paid?" · "+fulfilmentLabel(state):""}</strong> · ${money(Number(order.total_cents)/100)} AUD</p>
       ${held?`<div class="note"><strong>Fulfilment on hold — do not hand over or post.</strong><p>${esc(order.hold_reason||"Reason unavailable; check with Tyson.")}</p><p>Held by ${esc(order.held_by||"a studio steward")}${order.held_at?` · ${esc(new Date(order.held_at).toLocaleString("en-AU",{dateStyle:"medium",timeStyle:"short"}))}`:""}</p></div>`:""}
       ${paid&&!holdKnown(order)?'<p class="note">Fulfilment controls are unavailable until the order system is updated. Refresh or check with Tyson.</p>':""}
-      ${!paid ? `<p class="note">${order.status==="failed"?"Do not fulfil this order.":"Do not hand over or post these items yet. Check the payment with Tyson before taking any action."}${order.payment_id?`<br>Square payment reference: ${esc(order.payment_id)}`:""}</p>`:""}
+      ${order.status==="cancelled"?`<div class="note"><strong>Cancelled — do not hand over or post.</strong><p>${esc(order.cancel_reason||"")}</p><p>${esc(order.cancelled_by||"")}${order.cancelled_at?` · ${esc(new Date(order.cancelled_at).toLocaleString("en-AU",{dateStyle:"medium",timeStyle:"short"}))}`:""} · items returned to stock</p></div>`:""}
+      ${!paid && order.status!=="cancelled" ? `<p class="note">${order.status==="failed"?"Do not fulfil this order.":"Do not hand over or post these items yet. Check the payment with Tyson before taking any action."}${order.payment_id?`<br>Square payment reference: ${esc(order.payment_id)}`:""}</p>`:""}
       <ul>${(Array.isArray(order.lines)?order.lines:[]).map(line=>`<li>${esc(line.qty)} × ${esc(line.name)} · ${money(Number(line.price)*Number(line.qty))}</li>`).join("")}</ul>
       <p class="note">Postage ${money(Number(order.shipping_cents)/100)}</p>
       <p>${esc(customer.email||"")}${customer.phone?`<br>${esc(customer.phone)}`:""}</p>
@@ -744,13 +745,14 @@ window.addEventListener("error", e => {
       ${order.fulfilment==="shipping"?`<address>${shipping.map(esc).join("<br>")}</address>`:"<p class=\"note\">Collection by arrangement from 140 Auburn Road, Hawthorn.</p>"}
       ${order.tracking_reference?`<p>Tracking: ${esc(order.tracking_reference)}</p>`:""}
       ${holdEvents.length?`<details><summary>Fulfilment hold history</summary><ul>${holdEvents.map(entry=>`<li>${entry.hold?"Held":"Resumed"} · ${esc(entry.actor_email||"Studio steward")}${entry.created_at?` · ${esc(new Date(entry.created_at).toLocaleString("en-AU",{dateStyle:"medium",timeStyle:"short"}))}`:""}<br>${esc(entry.reason)}</li>`).join("")}</ul></details>`:""}
-      <div class="actions">${actions.map(([next,label])=>`<button class="btn" data-order-action="${next}" data-order-id="${esc(order.id)}" ${locked?"disabled":""}>${label}</button>`).join("")}${holdEligible(order)?`<button class="btn ghost" data-order-hold="${held?"resume":"hold"}" data-order-id="${esc(order.id)}" ${locked?"disabled":""}>${held?"Resume fulfilment":"Hold fulfilment"}</button>`:""}</div>
+      <div class="actions">${actions.map(([next,label])=>`<button class="btn" data-order-action="${next}" data-order-id="${esc(order.id)}" ${locked?"disabled":""}>${label}</button>`).join("")}${holdEligible(order)?`<button class="btn ghost" data-order-hold="${held?"resume":"hold"}" data-order-id="${esc(order.id)}" ${locked?"disabled":""}>${held?"Resume fulfilment":"Hold fulfilment"}</button>`:""}${holdEligible(order)&&held?`<button class="btn ghost" data-order-cancel="1" data-order-id="${esc(order.id)}" ${locked?"disabled":""}>Cancel order</button>`:""}</div>
+      ${holdEligible(order)&&!held?'<p class="note">To cancel: hold fulfilment first, refund in Square, then Cancel order.</p>':""}
     </article>`;
   }
   function renderStoreOrders(){
     if(!S.canWrite){$app.innerHTML='<h1>Store orders</h1><p class="lede">Sign in with an authorised studio account to view store orders.</p>';return;}
     const edit=S.storeOrderEdit, saving=S.storeOrderSaving;
-    const confirmText=edit && (edit.kind==="hold" ? (edit.hold ? "Hold this order before handling a refund or cancellation in Square. Wait until the saved hold is visible below before continuing." : "Resume only after checking any refund or cancellation. This allows staff to prepare, hand over or post the order again.") : ({ready_for_pickup:"Confirm the items are set aside and ready for collection. Contact the customer separately to arrange collection.",collected:"Confirm the customer has collected the complete order.",dispatched:"Confirm the complete parcel has been handed over for delivery."}[edit.state]));
+    const confirmText=edit && (edit.kind==="cancel" ? `Refund ${money(Number(edit.totalCents)/100)} in Square first (Square Dashboard → Transactions → this payment → Issue refund). Then confirm here: the order is marked cancelled and its items go back into stock.` : edit.kind==="hold" ? (edit.hold ? "Hold this order before handling a refund or cancellation in Square. Wait until the saved hold is visible below before continuing." : "Resume only after checking any refund or cancellation. This allows staff to prepare, hand over or post the order again.") : ({ready_for_pickup:"Confirm the items are set aside and ready for collection. Contact the customer separately to arrange collection.",collected:"Confirm the customer has collected the complete order.",dispatched:"Confirm the complete parcel has been handed over for delivery."}[edit.state]));
     $app.innerHTML=`<h1>Store orders</h1><p class="lede">Prepare paid orders for Auburn collection or postage.</p>
       <div class="actions"><label class="field">Show <select id="storeOrderFilter" class="small" ${edit||saving||S.storeOrdersLoading?"disabled":""}>
         <option value="attention" ${S.storeOrderFilter==="attention"?"selected":""}>Needs attention</option><option value="paid" ${S.storeOrderFilter==="paid"?"selected":""}>Paid orders</option><option value="all" ${S.storeOrderFilter==="all"?"selected":""}>All orders</option></select></label>
@@ -758,10 +760,10 @@ window.addEventListener("error", e => {
       <p class="note">Up to 100 orders, oldest first.${S.storeOrdersAt?` Updated ${esc(new Date(S.storeOrdersAt).toLocaleTimeString("en-AU",{hour:"numeric",minute:"2-digit"}))}.`:""} Plant preorders are listed separately under Stock.</p>
       <p role="status" id="storeOrdersStatus">${esc(S.storeOrdersError || (S.storeOrdersLoading?"Refreshing orders…":S.storeOrderNotice||""))}</p>
       ${edit?`<form class="banner" id="storeFulfilmentForm"><h2>${orderChangeLabel(edit)}</h2><p>Order ${esc(edit.orderId)}</p><p>${confirmText}</p>
-        ${edit.kind==="hold"?`<label class="field">Reason (required)<textarea id="orderHoldReason" required maxlength="1000" rows="3" ${edit.uncertain||saving?"disabled":""}>${esc(edit.reason)}</textarea></label>`:edit.state==="dispatched"?`<label class="field">Tracking reference (optional)<input id="orderTracking" maxlength="200" value="${esc(edit.tracking)}" ${edit.uncertain||saving?"disabled":""}></label>`:""}
+        ${edit.kind==="cancel"?`<label class="field">Reason (required)<textarea id="orderHoldReason" required maxlength="1000" rows="3" ${edit.uncertain||saving?"disabled":""}>${esc(edit.reason)}</textarea></label><label class="field"><span><input type="checkbox" id="orderRefunded" ${edit.refunded?"checked":""} ${edit.uncertain||saving?"disabled":""}> I've refunded this payment in Square</span></label>`:edit.kind==="hold"?`<label class="field">Reason (required)<textarea id="orderHoldReason" required maxlength="1000" rows="3" ${edit.uncertain||saving?"disabled":""}>${esc(edit.reason)}</textarea></label>`:edit.state==="dispatched"?`<label class="field">Tracking reference (optional)<input id="orderTracking" maxlength="200" value="${esc(edit.tracking)}" ${edit.uncertain||saving?"disabled":""}></label>`:""}
         ${edit.error?`<p role="alert">${esc(edit.error)}</p>`:""}
-        <p class="note">This records the ${edit.kind==="hold"?"hold decision and steward":"order status"}. It does not send an email, charge, refund or change stock.</p>
-        <div class="actions"><button class="btn" type="submit" ${saving?"disabled":""}>${saving?"Saving…":edit.uncertain?"Retry saved update":"Confirm "+orderChangeLabel(edit).toLowerCase()}</button>${!edit.uncertain?`<button class="btn ghost" id="cancelOrderUpdate" type="button" ${saving?"disabled":""}>Cancel</button>`:""}</div></form>`:""}
+        <p class="note">${edit.kind==="cancel"?"This cancels the order and returns its items to stock. It does not refund the payment or email the customer.":`This records the ${edit.kind==="hold"?"hold decision and steward":"order status"}. It does not send an email, charge, refund or change stock.`}</p>
+        <div class="actions"><button class="btn" type="submit" ${saving?"disabled":""}>${saving?"Saving…":edit.uncertain?"Retry saved update":"Confirm "+orderChangeLabel(edit).toLowerCase()}</button>${!edit.uncertain?`<button class="btn ghost" id="cancelOrderUpdate" type="button" ${saving?"disabled":""}>${edit.kind==="cancel"?"Back":"Cancel"}</button>`:""}</div></form>`:""}
       ${S.storeOrdersError?"":S.storeOrders.map(storeOrderCard).join("")}
       ${!S.storeOrdersLoading&&!S.storeOrdersError&&!S.storeOrders.length?'<p class="empty">No orders in this view.</p>':""}`;
     document.getElementById("refreshStoreOrders").onclick=refreshStoreOrders;
@@ -780,7 +782,15 @@ window.addEventListener("error", e => {
       S.storeOrderEdit={kind:"hold",operationId:crypto.randomUUID(),orderId:order.id,expected:order.fulfilment_status,expectedHold:order.fulfilment_hold,expectedHoldVersion:order.fulfilment_hold_version,hold:!order.fulfilment_hold,reason:"",uncertain:false};
       S.storeOrderNotice="";render();document.getElementById("orderHoldReason").focus();
     });
+    $app.querySelectorAll("[data-order-cancel]").forEach(button=>button.onclick=()=>{
+      if(S.storeOrderEdit||S.storeOrdersLoading||S.storeOrdersError)return;
+      const order=S.storeOrders.find(o=>o.id===button.dataset.orderId);
+      if(!order||!holdEligible(order)||!order.fulfilment_hold)return;
+      S.storeOrderEdit={kind:"cancel",operationId:crypto.randomUUID(),orderId:order.id,expected:order.fulfilment_status,expectedHold:order.fulfilment_hold,expectedHoldVersion:order.fulfilment_hold_version,totalCents:order.total_cents,reason:"",refunded:false,uncertain:false};
+      S.storeOrderNotice="";render();document.getElementById("orderHoldReason").focus();
+    });
     if(edit){
+      const refunded=document.getElementById("orderRefunded");if(refunded)refunded.onchange=()=>{edit.refunded=refunded.checked;};
       const input=document.getElementById("orderTracking");if(input)input.oninput=()=>{edit.tracking=input.value;};
       const reason=document.getElementById("orderHoldReason");if(reason)reason.oninput=()=>{edit.reason=reason.value;};
       const cancel=document.getElementById("cancelOrderUpdate");if(cancel)cancel.onclick=()=>{S.storeOrderEdit=null;render();};
@@ -791,17 +801,18 @@ window.addEventListener("error", e => {
     event.preventDefault();
     if(!S.canWrite||S.storeOrderSaving||!S.storeOrderEdit)return;
     const edit=S.storeOrderEdit;
-    if(edit.kind==="hold"){
+    if(edit.kind==="hold"||edit.kind==="cancel"){
       if(!edit.uncertain)edit.reason=edit.reason.trim();
       if(!edit.reason||edit.reason.length>1000){edit.error="Enter a reason of 1–1000 characters.";render();document.getElementById("orderHoldReason").focus();return;}
+      if(edit.kind==="cancel"&&!edit.refunded){edit.error="Refund the payment in Square first, then tick the box.";render();return;}
     }
     S.storeOrderSaving=true;edit.error="";render();
     try{
-      const result=await (edit.kind==="hold"?S.db.setStoreFulfilmentHold(edit):S.db.setStoreFulfilment(edit));
-      if(!result || result.order_id!==edit.orderId || (edit.kind==="hold" ? typeof result.fulfilment_hold!=="boolean" || !Number.isSafeInteger(result.fulfilment_hold_version) || result.fulfilment_hold_version<0 : !["ready_for_pickup","collected","dispatched"].includes(result.fulfilment_status))){
+      const result=await (edit.kind==="cancel"?S.db.cancelStoreOrder(edit):edit.kind==="hold"?S.db.setStoreFulfilmentHold(edit):S.db.setStoreFulfilment(edit));
+      if(!result || result.order_id!==edit.orderId || (edit.kind==="cancel" ? result.status!=="cancelled" : edit.kind==="hold" ? typeof result.fulfilment_hold!=="boolean" || !Number.isSafeInteger(result.fulfilment_hold_version) || result.fulfilment_hold_version<0 : !["ready_for_pickup","collected","dispatched"].includes(result.fulfilment_status))){
         const error=new Error("The saved status could not be confirmed.");error.code="unavailable";throw error;
       }
-      S.storeOrderEdit=null;S.storeOrderNotice=edit.kind==="hold" ? (result.fulfilment_hold!==edit.hold?"The hold changed after your update. Check the refreshed status before acting.":edit.hold?"Fulfilment hold saved. Check the hold below before handling a refund or cancellation in Square.":"Fulfilment resumed. No payment or stock change was made.") : "Order status saved. No customer email has been sent.";
+      S.storeOrderEdit=null;S.storeOrderNotice=edit.kind==="cancel" ? "Order cancelled and items returned to stock. No email has been sent to the customer." : edit.kind==="hold" ? (result.fulfilment_hold!==edit.hold?"The hold changed after your update. Check the refreshed status before acting.":edit.hold?"Fulfilment hold saved. Check the hold below before handling a refund or cancellation in Square.":"Fulfilment resumed. No payment or stock change was made.") : "Order status saved. No customer email has been sent.";
     }catch(error){
       if(error.code==="unavailable"){
         edit.uncertain=true;edit.error="The update may have saved. Retry this same update or refresh to check the latest status.";

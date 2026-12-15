@@ -35,8 +35,16 @@ async function boot({signedIn=true,initialOrders=null}={}) {
         if(state.listFails)throw Error('network unavailable');
         return {data:copy(orders.filter(o=>args.p_filter==='all'||(args.p_filter==='paid'?o.status==='paid':o.status!=='paid'||['unfulfilled','ready_for_pickup'].includes(o.fulfilment_status)))),error:null};
       }
-      assert.ok(['store_set_fulfilment','store_set_fulfilment_hold'].includes(name));
+      assert.ok(['store_set_fulfilment','store_set_fulfilment_hold','store_cancel_order'].includes(name));
       const order=orders.find(o=>o.id===args.p_order_id);
+      if(name==='store_cancel_order'){
+        assert.equal(args.p_refunded,true,'Cancel is only sent after the refund is confirmed');
+        assert.equal(order.fulfilment_hold,true,'Only held orders can be cancelled');
+        assert.equal(order.fulfilment_hold_version,args.p_expected_hold_version);
+        assert.ok(args.p_reason.trim().length>0);
+        state.commits++;order.status='cancelled';order.fulfilment_hold=false;order.cancel_reason=args.p_reason;order.cancelled_by='steward@example.test';
+        return {data:{order_id:order.id,status:'cancelled'},error:null};
+      }
       if(name==='store_set_fulfilment_hold'){
         if(state.holdCycle){state.holdCycle=false;order.fulfilment_hold_version+=2;order.hold_reason='A newer hold from another steward';return {data:null,error:{message:'Order hold changed; refresh before updating'}};}
         if(!ledger.has(args.p_operation_id)){
@@ -235,6 +243,31 @@ function submit(app){app.d.getElementById('storeFulfilmentForm').dispatchEvent(n
     app.state.listFails=true;app.d.getElementById('refreshStoreOrders').click();
     await until(()=>app.d.getElementById('storeOrdersStatus').textContent.includes('could not be refreshed'));
     assert.equal(app.d.querySelector('[data-order-action]'),null,'A failed refresh must not expose stale fulfilment buttons');
+    app.dom.window.close();
+  }
+  {
+    // Cancel: only offered once held; needs a reason and the refund ticked.
+    const app=await boot();await openQueue(app);
+    const card=()=>app.d.querySelector(`[data-order="${pickup}"]`);
+    assert.equal(card().querySelector('[data-order-cancel]'),null,'Cancel is not offered before the order is held');
+    assert.match(card().textContent,/hold fulfilment first/);
+    holdAction(app,pickup).click();reason(app,'test order');submit(app);
+    await until(()=>card()&&card().querySelector('[data-order-cancel]'));
+    const before=app.state.commits;
+    card().querySelector('[data-order-cancel]').click();
+    assert.match(app.d.getElementById('storeFulfilmentForm').textContent,/Refund \$25/);
+    reason(app,'test order');submit(app);await tick();
+    assert.equal(app.state.commits,before,'Not sent until the refund box is ticked');
+    assert.match(app.d.getElementById('storeFulfilmentForm').textContent,/tick the box/);
+    const box=app.d.getElementById('orderRefunded');box.checked=true;box.dispatchEvent(new app.dom.window.Event('change'));
+    submit(app);
+    await until(()=>app.d.getElementById('storeOrdersStatus').textContent.includes('Order cancelled'));
+    assert.equal(app.state.commits,before+1);
+    assert.equal(app.orders.find(o=>o.id===pickup).status,'cancelled');
+    app.d.getElementById('storeOrderFilter').value='all';app.d.getElementById('storeOrderFilter').dispatchEvent(new app.dom.window.Event('change'));
+    await until(()=>card()&&/Cancelled — do not hand over/.test(card().textContent));
+    assert.equal(card().querySelector('[data-order-action],[data-order-hold],[data-order-cancel]'),null,'A cancelled order has no actions');
+    await until(()=>!app.d.getElementById('storeOrdersStatus').textContent.includes('Refreshing'));for(let i=0;i<20;i++)await tick();
     app.dom.window.close();
   }
   console.log('PASS store orders: steward gate, paid-only fulfilment, escaped contacts/hold reasons, pickup/dispatch, audited hold/resume, required reasons, version conflicts, reload recovery, lost-reply retries and missing-migration protection.');
