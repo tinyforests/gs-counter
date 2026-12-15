@@ -5,14 +5,36 @@
 const COUNTER_URL = 'https://counter.gardenerandson.com/';
 const SUPABASE_URL = 'https://etusezzqkjvbyackadag.supabase.co';
 const PUBLIC_API_KEY = 'sb_publishable_l39cEER1HlCOOZ_rBXS9HQ_EElvijk5';
-/** SENDER. Mail still goes out through MailApp from the account that owns this
- *  script (hello@lundbech.me), shown as "Gardener & Son", and sometimes lands
- *  in spam. Sending as hello@gardenerandson.com needs the Gmail service and the
- *  https://mail.google.com/ scope, which a person must approve by hand in the
- *  editor in the same sitting as pasting it in; until then every run fails
- *  while reporting Completed (5 Dec outage). The ready version is
- *  mailer/Code.gmail.gs: paste it, Run approveSender, approve. Do not paste it
- *  without doing the approval. */
+/** SENDER: hello@gardenerandson.com, via GmailApp (changed 15 Dec 2026).
+ *
+ *  MailApp could not set a sender, so sign-in mail went out as
+ *  hello@lundbech.me ("Cabin Fever") and landed in spam. GmailApp can, but it
+ *  needs the https://mail.google.com/ scope, and Apps Script will not use a new
+ *  scope until a person approves it by hand. Until then every run still says
+ *  "Completed" while mail sits at state=pending (this took the mailer down for
+ *  two hours on 5 Dec).
+ *
+ *  So when this file is pasted into the live project, in the same sitting:
+ *    1. Save.
+ *    2. Pick approveSender in the function menu and press Run.
+ *    3. Approve the Google permissions prompt (Advanced → Go to project if
+ *       Google warns about an unverified app).
+ *    4. The log should say "Sender ready: hello@gardenerandson.com".
+ *  hello@gardenerandson.com must stay a verified "Send mail as" alias on the
+ *  owning account (it is, and is the default). */
+const SENDER = 'hello@gardenerandson.com';
+const SENDER_NAME = 'Gardener & Son';
+
+/** Run by hand once after pasting this file in. Approves the Gmail scope and
+ *  checks the alias is there. Sends nothing. */
+function approveSender() {
+  const aliases = GmailApp.getAliases();
+  const own = Session.getEffectiveUser().getEmail();
+  if (own !== SENDER && aliases.indexOf(SENDER) < 0) {
+    throw new Error(SENDER + ' is not a Send-mail-as alias on ' + own);
+  }
+  console.log('Sender ready: ' + SENDER);
+}
 
 /** Run once yourself, approve Google permissions, and retain the execution log. */
 
@@ -84,13 +106,15 @@ function deliverCounterMail() {
       let sent = !!props.getProperty(marker);
       if (!sent) {
         try {
-          // MailApp: see the note at the top of this file.
-          MailApp.sendEmail(Object.assign(counterMessage_(job), { name: 'Gardener & Son' }));
+          // GmailApp so it can send as hello@gardenerandson.com: see the note at the top.
+          const m = counterMessage_(job);
+          GmailApp.sendEmail(m.to, m.subject, m.body, { from: SENDER, name: SENDER_NAME, htmlBody: m.htmlBody });
           sent = true;
           props.setProperty(marker, String(Date.now()));
         } catch (e) {
           // Name the reason. A bare "it will retry" hid a missing Gmail
-          // authorisation for hours on 5 Dec: the run still reported
+          // authorisation for hours on 5 Dec — if this says "permission",
+          // run approveSender by hand: the run still reported
           // "Completed" and the job sat pending. Never log job.to or the
           // message body here — the link in it is a live credential.
           console.warn('An email could not be sent; it will retry. ' + (e && e.message ? e.message : e));
