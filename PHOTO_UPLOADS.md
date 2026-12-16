@@ -1,4 +1,36 @@
-# Store product photos — backend contract
+# Counter photos for the shop and Plants of Place
+
+## Plants of Place
+
+Go to **Stock → Plants → Needs photo** to find species without a studio photo.
+The list includes all 340 current plant species regardless of stock. A botanical
+reference on the website does not count as a studio photo. Check the full
+scientific name, especially when species share the same common name.
+
+Choose **Add photo**, take or select an image and review it before publishing.
+The first published photo becomes the cover for every pot size. The editor stays
+open for **Photo 2** and **Photo 3**. Use **All species** to add another view
+or replace one later. Existing references and credits remain available as a
+fallback whenever no studio photo can be displayed. The next page load picks up
+published changes. The public site never displays unpublished operations.
+
+Apply `supabase/migrations/20261216234101_plant_species_photos.sql` after the
+shop photo migrations. It uses the existing authorised steward check and
+configured origin. The exact scientific name in the FMEG list identifies the
+gallery independently of Counter item tags and sizes. When adding a taxon,
+update the authoritative species list, Plants of Place and
+`private.plant_photo_species` together. Check names before changing any link.
+
+Counter reads `store_get_plant_photos`, reserves an immutable JPEG path with
+`store_prepare_plant_photo`, then calls `store_publish_plant_photo` with
+the same operation ID after upload to `plant-species-photos`. The public
+`plant_species_gallery()` function returns only the scientific name and
+ordered image URLs of published galleries with at least one image. As with
+shop photos, uploaded objects have public URLs, including superseded images.
+The staging readiness test `supabase/tests/plant_species_photos_readiness.sql`
+checks the RPCs and rolls back without writing any image bytes.
+
+## Gardener & Son shop
 
 Apply `supabase/migrations/20261213062353_store_product_photos.sql` followed by
 `supabase/migrations/20261216230116_store_product_gallery.sql` for up to three

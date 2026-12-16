@@ -1,4 +1,4 @@
-/* Steward product photos. Selection is local; only an explicit publish uploads. */
+/* Shop and Plants of Place photos. Selection is local until explicit publication. */
 (() => {
   'use strict';
   const MAX_EDGE = 1600, MAX_BYTES = 1000000, MAX_INPUT_BYTES = 30 * 1024 * 1024;
@@ -63,8 +63,10 @@
     state.draft = null;
   }
   function resultFor(state, result, slot) {
-    if (!result || result.itemId !== state.item.id || typeof result.eligible !== 'boolean' || typeof result.published !== 'boolean'
-        || (slot && (result.slot === undefined ? 1 : result.slot) !== slot)
+    if (!result || (state.plant ? result.species : result.itemId) !== state.item.id
+        || (state.plant && slot && result.speciesId !== state.current.speciesId)
+        || typeof result.eligible !== 'boolean' || typeof result.published !== 'boolean'
+        || (slot && (!state.plant && result.slot === undefined ? 1 : result.slot) !== slot)
         || (result.imageUrl !== null && result.imageUrl !== '' && !imageURL(result.imageUrl))) {
       throw error('Could not confirm the current shop photo.', 'unavailable');
     }
@@ -80,14 +82,16 @@
   const currentUrl = state => state.current.imageUrls[state.slot - 1];
   const slotName = slot => slot === 1 ? 'Main photo' : 'Photo ' + slot;
   async function load(state) {
-    state.phase = 'loading'; state.message = 'Checking the current shop photo…'; draw(state);
+    state.phase = 'loading'; state.message = 'Checking the current ' + state.subject + ' photo…'; draw(state);
     try {
-      state.current = resultFor(state, await state.db.getStoreProductPhoto(state.item.id));
+      state.current = resultFor(state, await state.db[state.read](state.item.id));
       while (state.slot > 1 && !state.current.imageUrls[state.slot - 2]) state.slot--;
       state.phase = 'idle';
-      state.message = state.current.eligible ? '' : 'Photos can be published only for existing active products in the shop. This item has not been changed.';
+      state.message = state.current.eligible ? '' : state.plant
+        ? 'This scientific name is not on Plants of Place. No photos were changed.'
+        : 'Photos can be published only for existing active products in the shop. This item has not been changed.';
     } catch (_) {
-      state.phase = 'load_error'; state.message = 'Could not check the shop photo. Check your connection and try again.';
+      state.phase = 'load_error'; state.message = 'Could not check the ' + state.subject + ' photo. Check your connection and try again.';
     }
     draw(state);
   }
@@ -115,30 +119,32 @@
     const draft = state.draft;
     state.phase = 'publishing'; state.progress = null; state.message = 'Publishing photo. Keep this page open…'; draw(state);
     try {
-      const result = resultFor(state, await state.db.publishStoreProductPhoto(state.item.id, {
+      const result = resultFor(state, await state.db[state.write](state.item.id, {
+        ...(state.plant ? { speciesId: state.current.speciesId } : {}),
         slot: draft.slot, blob: draft.blob, operationId: draft.operationId, expectedImageUrl: draft.expectedImageUrl,
       }, value => {
         if (state.phase !== 'publishing') return;
         state.progress = typeof value === 'number' && Number.isFinite(value) ? Math.min(100, Math.max(0, value)) : null;
-        state.message = ({ preparing: 'Preparing the photo upload…', uploading: 'Uploading the photo…', publishing: 'Publishing the shop photo…' })[value] || 'Publishing photo. Keep this page open…';
+        state.message = ({ preparing: 'Preparing the photo upload…', uploading: 'Uploading the photo…', publishing: 'Publishing the ' + state.subject + ' photo…' })[value] || 'Publishing photo. Keep this page open…';
         draw(state);
       }), draft.slot);
       state.current = result; discard(state); state.phase = 'idle';
       state.message = !result.published
-        ? 'Your earlier photo was saved, but this item is no longer published in the shop.'
+        ? 'Your earlier photo was saved, but this item is no longer published on ' + state.site + '.'
         : result.superseded
-        ? 'Your earlier photo was published, but another steward has since replaced it. The current shop photo is shown below.'
-        : 'Photo published to the shop. Customers will see it when the catalogue next loads.';
+        ? 'Your earlier photo was published, but another steward has since replaced it. The current photo is shown below.'
+        : 'Photo published to ' + state.site + '. Customers will see it when the catalogue next loads.';
       if (result.published) {
-        window.dispatchEvent(new CustomEvent('gs-product-photo-published', {
-          detail: { itemId: state.item.id, slot: draft.slot, imageUrl: result.imageUrls[draft.slot - 1] },
+        const target = state.plant ? { species: state.item.id } : { itemId: state.item.id };
+        window.dispatchEvent(new CustomEvent(state.plant ? 'gs-plant-photo-published' : 'gs-product-photo-published', {
+          detail: { ...target, slot: draft.slot, imageUrl: result.imageUrls[draft.slot - 1] },
         }));
       }
     } catch (failure) {
       if (failure.code === 'conflict') {
-        state.phase = 'conflict'; state.message = 'This product or its photo changed while you were working. Reload the current photo, then choose again. Your photo has not replaced the newer one.';
+        state.phase = 'conflict'; state.message = 'This listing or its photo changed while you were working. Reload the current photo, then choose again. Your photo has not replaced the newer one.';
       } else if (failure.code === 'invalid_argument' && !draft.uncertain) {
-        state.phase = 'invalid'; state.message = 'The photo could not be published. Cancel this preview and choose another photo, or ask Tyson to check the product.';
+        state.phase = 'invalid'; state.message = 'The photo could not be published. Cancel this preview and choose another photo, or ask Tyson to check the listing.';
       } else {
         draft.uncertain = true;
         state.phase = 'uncertain'; state.message = 'Could not confirm whether the photo was published. Retry this same photo to check the result; do not start another upload yet.';
@@ -150,9 +156,10 @@
     const host = state.host;
     if (!host || !host.isConnected) return;
     host.replaceChildren(); host.className = 'product-photos';
-    host.setAttribute('aria-label', 'Shop photos');
+    const title = state.plant ? 'Plants of Place photos' : 'Shop photos';
+    host.setAttribute('aria-label', title);
     host.setAttribute('aria-busy', String(['loading', 'processing', 'publishing'].includes(state.phase)));
-    host.append(element('h3', 'Shop photos'));
+    host.append(element('h3', title));
     const status = element('p', state.message, 'note'); status.setAttribute('role', 'status'); status.setAttribute('aria-live', 'polite'); host.append(status);
     const actions = element('div', undefined, 'actions');
     function button(label, handler, disabled = false, name = '') {
@@ -169,7 +176,7 @@
     if (!state.current || !state.current.eligible || state.phase === 'loading') return;
     const urls = state.current.imageUrls;
     const positions = element('div', undefined, 'filters');
-    positions.setAttribute('role', 'group'); positions.setAttribute('aria-label', 'Choose a shop photo');
+    positions.setAttribute('role', 'group'); positions.setAttribute('aria-label', 'Choose a ' + state.subject + ' photo');
     for (let slot = 1; slot <= 3; slot++) {
       const filled = !!urls[slot - 1], waiting = slot > 1 && !urls[slot - 2];
       const control = element('button', slot === 1 ? 'Main' : slotName(slot), 'chip');
@@ -188,15 +195,16 @@
       positions.append(control);
     }
     host.append(positions);
-    if (imageURL(currentUrl(state))) preview(imageURL(currentUrl(state)), slotName(state.slot) + ' on the shop');
+    if (imageURL(currentUrl(state))) preview(imageURL(currentUrl(state)), slotName(state.slot) + ' on ' + state.site);
     if (state.draft) preview(state.draft.url, slotName(state.draft.slot) + ' preview');
     const tip = state.draft
-      ? 'Publishing makes this photo public on the shop. Only the selected photo changes.'
+      ? 'Publishing makes this photo public on ' + state.site + '. ' + (state.plant ? 'It applies to every size of ' + state.item.name + '.' : 'Only the selected photo changes.')
+      : !urls[0] && state.plant ? 'Any existing botanical reference stays visible until you publish the main photo for this species.'
       : !urls[0] ? 'Add the main photo first. This is the cover customers see in the shop.'
       : !currentUrl(state) ? 'Take or choose a photo for this view. The main photo stays on the cover.'
       : !urls[1] ? 'The main photo is the cover. Select Photo 2 to add another view.'
       : !urls[2] ? 'Select Photo 3 to add a third view. The main photo stays on the cover.'
-      : 'Select a photo to replace it. The main photo is the shop cover.';
+      : 'Select a photo to replace it. The main photo is the cover.';
     host.append(element('p', tip, 'note'));
     if (state.phase === 'publishing') {
       const progress = element('progress'); progress.max = 100;
@@ -219,27 +227,35 @@
       } else {
         const publishLabel = state.phase === 'uncertain' ? 'Retry same photo' : currentUrl(state) ? 'Replace photo' : 'Publish photo';
         const b = button(publishLabel, () => publish(state), !['draft', 'uncertain'].includes(state.phase), 'publish'); b.className = 'btn';
-        button('Cancel photo', () => { discard(state); state.phase = 'idle'; state.message = 'Photo preview cancelled. The current shop photo is unchanged.'; draw(state); }, locked, 'cancel');
+        button('Cancel photo', () => { discard(state); state.phase = 'idle'; state.message = 'Photo preview cancelled. The current photo is unchanged.'; draw(state); }, locked, 'cancel');
       }
     }
     host.append(actions);
   }
 
-  function mount(host, { item, canWrite, db }) {
+  function mount(host, { item, species, canWrite, db }) {
     if (!host) return;
     host.replaceChildren();
+    // Botanical identities are always explicit. A plant size can never reach
+    // the shop RPC or borrow a draft attached to another species.
+    const plant = typeof species === 'string' && !!species.trim();
+    const read = plant ? 'getPlantPhoto' : 'getStoreProductPhoto';
+    const write = plant ? 'publishPlantPhoto' : 'publishStoreProductPhoto';
+    if (plant) item = { id:species, name:species };
     if (!canWrite || !item || item.archived || item.scientificName || item.plantSize || !db
-        || typeof db.getStoreProductPhoto !== 'function' || typeof db.publishStoreProductPhoto !== 'function') { host.hidden = true; return; }
+        || typeof db[read] !== 'function' || typeof db[write] !== 'function') { host.hidden = true; return; }
     host.hidden = false;
+    const identity = (plant ? 'species:' : 'item:') + item.id;
     let items = states.get(db); if (!items) { items = new Map(); states.set(db, items); }
     // Reclaim completed editors; never discard a selected or uncertain upload.
     for (const [key, old] of items) {
-      if (key !== item.id && !old.draft && ['idle', 'load_error'].includes(old.phase)) items.delete(key);
+      if (key !== identity && !old.draft && ['idle', 'load_error'].includes(old.phase)) items.delete(key);
     }
-    let state = items.get(item.id);
+    let state = items.get(identity);
     if (!state) {
-      state = { host, db, item, slot: 1, phase: 'loading', message: '', current: null, draft: null };
-      items.set(item.id, state); load(state);
+      state = { host, db, item, plant, read, write, subject: plant ? 'plant' : 'shop',
+        site: plant ? 'Plants of Place' : 'the shop', slot: 1, phase: 'loading', message: '', current: null, draft: null };
+      items.set(identity, state); load(state);
     } else {
       state.host = host; state.item = item;
       // Read fresh eligibility/current photo whenever an idle editor reopens.
