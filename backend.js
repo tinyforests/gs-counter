@@ -276,13 +276,40 @@
     const path = `${itemId}/${change.operationId}.${extension}`;
     const url = `${CFG.SUPABASE_URL.replace(/\/$/,"")}/storage/v1/object/public/${photoBucket}/${path}`;
     if (!row || row.item_id !== itemId || row.operation_id !== change.operationId || row.bucket !== photoBucket
+      || (row.slot === undefined ? 1 : row.slot) !== change.slot
       || row.path !== path || row.image_url !== url || row.content_type !== change.blob.type
       || Number(row.size_bytes) !== change.blob.size || row.expected_image_url !== (change.expectedImageUrl || null)
       || !["prepared","published"].includes(row.status) || typeof row.uploaded !== "boolean"
+      || typeof row.product_published !== "boolean"
       || !(row.current_image_url === null || typeof row.current_image_url === "string")) {
       throw photoError("Photo response could not be verified. Retry this photo.");
     }
     return row;
+  }
+
+  // The RPC may return rows in any order. A missing or malformed row must
+  // never make an existing product look as though it needs a new photograph.
+  async function getStoreProductPhotos(itemIds){
+    if(!Array.isArray(itemIds) || itemIds.some(id=>typeof id!=="string" || !photoUuid.test(id))){
+      throw photoError("Invalid product selection.");
+    }
+    const ids=[...new Set(itemIds)], photos=new Map();
+    for(let start=0;start<ids.length;start+=200){
+      const batch=ids.slice(start,start+200), pending=new Set(batch);
+      const rows=await photoRpc("store_get_product_photos",{p_item_ids:batch});
+      const invalid=()=>photoError("Photo details could not be verified. Try again.");
+      if(!Array.isArray(rows) || rows.length!==batch.length)throw invalid();
+      for(const row of rows){
+        if(!row || !pending.delete(row.item_id) || typeof row.eligible!=="boolean" || typeof row.published!=="boolean")throw invalid();
+        // Main-only responses from the previous deployment are still readable.
+        const legacy=row.image_url_2===undefined && row.image_url_3===undefined;
+        const imageUrls=[row.image_url,legacy?null:row.image_url_2,legacy?null:row.image_url_3];
+        if(imageUrls.some(url=>url!==null && typeof url!=="string"))throw invalid();
+        photos.set(row.item_id,{itemId:row.item_id,eligible:row.eligible,published:row.published,
+          imageUrl:imageUrls[0] || null,imageUrls:imageUrls.map(url=>url || null)});
+      }
+    }
+    return ids.map(id=>photos.get(id));
   }
 
   /* ---------- complete, read-only reports ---------- */
@@ -388,22 +415,20 @@
       const [sales,visits,notes]=await Promise.all(["sales","visits","notes"].map(table=>fetchReportTable(table,range)));
       return {sales,visits,notes};
     },
-    async getStoreProductPhoto(itemId){
-      if(!photoUuid.test(itemId))throw photoError("Invalid product.");
-      const rows=await photoRpc("store_get_product_photos",{p_item_ids:[itemId]});
-      if(!Array.isArray(rows) || rows.length !== 1 || rows[0].item_id !== itemId
-        || typeof rows[0].eligible !== "boolean")throw photoError("Photo details could not be verified. Try again.");
-      const row=rows[0];
-      return {itemId,eligible:row.eligible,imageUrl:row.image_url || null,published:row.published===true};
-    },
+    getStoreProductPhotos,
+    async getStoreProductPhoto(itemId){return (await getStoreProductPhotos([itemId]))[0];},
     async publishStoreProductPhoto(itemId,change,onProgress=()=>{}){
-      const blob=change?.blob;
+      const blob=change?.blob, slot=change?.slot===undefined ? 1 : change.slot;
+      if(![1,2,3].includes(slot))throw photoError("Invalid photo position.");
+      change={...change,slot};
       if(!photoUuid.test(itemId) || !photoUuid.test(change?.operationId || "") || !blob
         || !photoExtensions[blob.type] || !(blob.size>0 && blob.size<=5*1024*1024))throw photoError("Invalid photo. Choose a JPEG, PNG or WebP under 5 MB.");
       const args={p_operation_id:change.operationId,p_item_id:itemId,p_expected_image_url:change.expectedImageUrl || null,
         p_content_type:blob.type,p_size_bytes:blob.size};
+      const prepare=slot===1 ? "store_prepare_product_photo" : "store_prepare_gallery_photo";
+      if(slot!==1)args.p_slot=slot;
       onProgress("preparing");
-      let intent=photoIntent(await photoRpc("store_prepare_product_photo",args),itemId,change);
+      let intent=photoIntent(await photoRpc(prepare,args),itemId,change);
       if(intent.status!=="published" && !intent.uploaded){
         onProgress("uploading");
         let uploadError;
@@ -414,7 +439,7 @@
         if(uploadError){
           // The upload may have succeeded despite a lost reply. The same intent
           // checks the immutable object before any retry; never overwrite it.
-          intent=photoIntent(await photoRpc("store_prepare_product_photo",args),itemId,change);
+          intent=photoIntent(await photoRpc(prepare,args),itemId,change);
           if(!intent.uploaded && intent.status!=="published")throw photoError(uploadError);
         }
       }
@@ -423,7 +448,7 @@
         intent=photoIntent(await photoRpc("store_publish_product_photo",{p_operation_id:change.operationId}),itemId,change);
         if(intent.status!=="published")throw photoError("Photo publication could not be confirmed. Retry this photo.");
       }
-      return {itemId,eligible:true,imageUrl:intent.current_image_url,published:intent.product_published===true,
+      return {itemId,slot,eligible:true,imageUrl:intent.current_image_url,published:intent.product_published===true,
         superseded:intent.current_image_url!==intent.image_url};
     },
     async listStoreOrders(filter){

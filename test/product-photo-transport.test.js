@@ -10,8 +10,9 @@ async function fixture(options={}){
   let uploaded=false, published=false, publicationCount=0, lost=options.lostPublish||0;
   const blob={type:'image/jpeg',size:1234};
   const intent=()=>({operation_id:operationId,item_id:itemId,bucket:'store-product-photos',
+    ...(options.slot===undefined?{}:{slot:options.slot}),
     path:`${itemId}/${operationId}.jpg`,content_type:blob.type,size_bytes:blob.size,
-    expected_image_url:null,image_url:`${origin}/storage/v1/object/public/store-product-photos/${itemId}/${operationId}.jpg`,
+    expected_image_url:options.previous||null,image_url:`${origin}/storage/v1/object/public/store-product-photos/${itemId}/${operationId}.jpg`,
     current_image_url:published?(options.newerPhoto || `${origin}/storage/v1/object/public/store-product-photos/${itemId}/${operationId}.jpg`):null,
     uploaded,status:published?'published':'prepared',product_published:true});
   const client={
@@ -19,10 +20,10 @@ async function fixture(options={}){
     auth:{getSession:async()=>({data:{session:{user:{id:'steward',email:'steward@example.test'}}}}),onAuthStateChange(){}},
     async rpc(name,args){
       calls.push({name,args:structuredClone(args)});
-      if(name==='store_get_product_photos')return {data:[{item_id:itemId,image_url:null,published:true,eligible:true}],error:null};
+      if(name==='store_get_product_photos')return {data:options.metadata?options.metadata(args.p_item_ids):[{item_id:itemId,image_url:null,published:true,eligible:true}],error:null};
       if(options.denied)return {error:{message:'Permission denied'},status:403};
       if(options.ineligible)return {error:{code:'22023',message:'This item has not been added to the store'},status:400};
-      if(name==='store_prepare_product_photo'){
+      if(name==='store_prepare_product_photo'||name==='store_prepare_gallery_photo'){
         if(options.conflict)return {error:{message:'Product photo changed; refresh before publishing'},status:409};
         const row=intent();if(options.wrongPath)row.path='another-product/photo.jpg';
         return {data:row,error:null};
@@ -76,5 +77,57 @@ async function fixture(options={}){
   const t=await fixture();
   await assert.rejects(()=>t.db.publishStoreProductPhoto(itemId,{blob:{type:'image/svg+xml',size:10},operationId,expectedImageUrl:null}),e=>e.code==='invalid_argument');
   assert.equal(t.calls.length,0);assert.equal(t.uploads.length,0);t.dom.window.close();
-  console.log('PASS photo transport: immutable upload, lost upload/publication recovery, same-operation replay, conflict, permission denial and response validation.');
+  for(const slot of [1,2,3]){
+    const previous='assets/previous-'+slot+'.jpg';
+    const gallery=await fixture({slot,previous,lostUpload:true,lostPublish:2});
+    const change={slot,blob:gallery.blob,operationId,expectedImageUrl:previous};
+    await assert.rejects(()=>gallery.db.publishStoreProductPhoto(itemId,change),e=>e.code==='unavailable');
+    const retried=await gallery.db.publishStoreProductPhoto(itemId,change);
+    assert.equal(retried.slot,slot);assert.equal(gallery.commits(),1);assert.equal(gallery.uploads.length,1);
+    const prepares=gallery.calls.filter(c=>c.name.startsWith('store_prepare_'));
+    assert.equal(prepares.length,3);
+    for(const call of prepares){
+      assert.equal(call.name,slot===1?'store_prepare_product_photo':'store_prepare_gallery_photo');
+      assert.equal(call.args.p_slot,slot===1?undefined:slot);assert.equal(call.args.p_expected_image_url,previous);
+      assert.equal(call.args.p_operation_id,operationId);
+    }
+    gallery.dom.window.close();
+  }
+  for(const slot of [0,4,'2',null]){
+    const f=await fixture();
+    await assert.rejects(()=>f.db.publishStoreProductPhoto(itemId,{slot,blob:f.blob,operationId}),e=>e.code==='invalid_argument');
+    assert.equal(f.calls.length,0);assert.equal(f.uploads.length,0);f.dom.window.close();
+  }
+  for(const slot of [undefined,1,3]){
+    const f=await fixture({slot});
+    await assert.rejects(()=>f.db.publishStoreProductPhoto(itemId,{slot:2,blob:f.blob,operationId}),e=>e.code==='unavailable');
+    assert.equal(f.uploads.length,0,'Reject cross-slot or unlabelled gallery responses before upload');f.dom.window.close();
+  }
+  const ids=Array.from({length:438},(_,i)=>'00000000-0000-4000-8000-'+i.toString(16).padStart(12,'0'));
+  const photoRow=id=>({item_id:id,eligible:true,published:true,image_url:null,image_url_2:null,image_url_3:null});
+  {
+    const f=await fixture({metadata:batch=>batch.map(id=>id===ids[301]?{...photoRow(id),image_url:'assets/a.jpg',image_url_2:'assets/b.jpg',image_url_3:'assets/c.jpg'}:photoRow(id)).reverse()});
+    assert.equal((await f.db.getStoreProductPhotos([])).length,0);assert.equal(f.calls.length,0);
+    const photos=await f.db.getStoreProductPhotos([...ids,ids[0]]);
+    assert.deepEqual(f.calls.map(c=>c.args.p_item_ids.length),[200,200,38]);
+    assert.deepEqual(Array.from(photos,p=>p.itemId),ids);assert.equal(photos[301].imageUrl,'assets/a.jpg');
+    assert.deepEqual(Array.from(photos[301].imageUrls),['assets/a.jpg','assets/b.jpg','assets/c.jpg']);
+    assert.deepEqual(Array.from(photos[437].imageUrls),[null,null,null]);
+    const single=await f.db.getStoreProductPhoto(ids[301]);assert.deepEqual(Array.from(single.imageUrls),Array.from(photos[301].imageUrls));
+    await assert.rejects(()=>f.db.getStoreProductPhotos([ids[0],'wrong']),e=>e.code==='invalid_argument');
+    assert.equal(f.calls.length,4);assert.equal(f.uploads.length,0);f.dom.window.close();
+  }
+  for(const metadata of [
+    batch=>batch.map(photoRow).slice(1),
+    batch=>batch.map(()=>photoRow(batch[0])),
+    batch=>batch.map(id=>({...photoRow(id),image_url_2:42})),
+    batch=>batch.map(id=>({...photoRow(id),eligible:null})),
+    batch=>batch.map(id=>({...photoRow(id),item_id:operationId})),
+    batch=>batch.includes(ids[201])?[]:batch.map(photoRow),
+  ]){
+    const f=await fixture({metadata});
+    await assert.rejects(()=>f.db.getStoreProductPhotos(ids),e=>e.code==='unavailable');
+    assert.equal(f.uploads.length,0);f.dom.window.close();
+  }
+  console.log('PASS photo transport: immutable uploads, stable retries, permission and conflict handling, per-slot intent validation, three-position galleries and complete batched metadata.');
 })().catch(e=>{console.error(e);process.exitCode=1;});

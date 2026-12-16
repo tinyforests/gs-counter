@@ -17,6 +17,7 @@ function browser(){
   w.eval(source);
   const b={dom,w,d,env,api:w.GSProductPhotos,host:d.getElementById('photo')};
   b.action=name=>b.host.querySelector(`[data-photo-action="${name}"]`);
+  b.slot=number=>b.host.querySelector(`[data-photo-slot="${number}"]`);
   b.choose=async()=>{const input=b.host.querySelector('input[type="file"]:not([capture])');assert.ok(input);Object.defineProperty(input,'files',{configurable:true,value:[new w.File(['original EXIF GPS bytes'],'photo.jpg',{type:'image/jpeg'})]});input.dispatchEvent(new w.Event('change'));await until(()=>b.action('publish')&&!b.action('publish').disabled)};
   b.remount=db=>{const next=d.createElement('section');b.host.replaceWith(next);b.host=next;b.api.mount(next,{item,canWrite:true,db})};
   b.open=async db=>{b.api.mount(b.host,{item,canWrite:true,db});await until(()=>b.action('library'))};
@@ -97,5 +98,71 @@ function browser(){
     const nameField=d.querySelector('[data-f="name"]');nameField.value='Unsaved item edit';assert.equal(d.querySelector('[data-product-photo]').closest('.item-edit').dataset.edit,item.id);assert.equal(nameField.value,'Unsaved item edit');assert.deepEqual(calls,[item.id]);
     d.querySelector('[data-open="plant"]').click();assert.equal(d.querySelector('[data-product-photo]'),null);assert.deepEqual(calls,[item.id]);dom.window.close();checks++;
   }
-  console.log(`PASS ${checks} photo UI checks: JPEG bounds/metadata separation, explicit publication, eligibility, cancel, draft/inflight/uncertain remount, stable auth retry, conflict/superseded, and real stock editor.`);
+  // Fill all three positions in one edit, then replace only the middle shot.
+  {
+    const b=browser(),urls=[null,null,null],writes=[],events=[];
+    b.w.addEventListener('gs-product-photo-published',e=>events.push({...e.detail}));
+    const db={
+      getStoreProductPhoto:async()=>({...current,imageUrl:urls[0],imageUrls:urls.slice()}),
+      publishStoreProductPhoto:async(id,args)=>{
+        assert.equal(args.expectedImageUrl,urls[args.slot-1]);writes.push({...args});
+        const photo='assets/shot-'+writes.length+'.jpg';urls[args.slot-1]=photo;
+        return {...current,slot:args.slot,imageUrl:photo};
+      }
+    };
+    await b.open(db);assert.equal(b.slot(2).disabled,true);assert.equal(b.slot(3).disabled,true);
+    for(const slot of [1,2,3,2]){
+      assert.equal(b.slot(slot).disabled,false);b.slot(slot).click();
+      assert.equal(b.slot(slot).getAttribute('aria-pressed'),'true');
+      if(slot===2&&!urls[1])assert.equal(b.slot(3).disabled,true);
+      const old=urls[slot-1],before=writes.length;await b.choose();
+      assert.equal(b.action('publish').textContent,old?'Replace photo':'Publish photo');
+      assert.equal(writes.length,before);assert.equal(events.length,before);
+      assert.equal(b.slot(1).disabled,true,'A preview cannot switch position');
+      b.remount(db);assert.equal(b.slot(slot).getAttribute('aria-pressed'),'true');
+      b.action('publish').click();await until(()=>events.length===before+1);
+      assert.equal(writes[before].slot,slot);
+      assert.deepEqual(events[before],{itemId:item.id,slot,imageUrl:urls[slot-1]});
+    }
+    assert.deepEqual(urls,['assets/shot-1.jpg','assets/shot-4.jpg','assets/shot-3.jpg']);
+    assert.equal(new Set(writes.map(w=>w.operationId)).size,4);
+    for(const slot of [1,2,3]){b.slot(slot).click();assert.equal(b.host.querySelector('img').src,'https://shop.gardenerandson.com/'+urls[slot-1])}
+    assert.equal(b.slot(4),null);b.dom.window.close();checks++;
+  }
+  // A missing reply and remount keep the operation tied to the second photo.
+  // A replay returns the latest shop photo, which may be another steward's.
+  {
+    const b=browser(),calls=[],events=[],newer='assets/second-newer.jpg';
+    b.w.addEventListener('gs-product-photo-published',e=>events.push({...e.detail}));
+    const db={getStoreProductPhoto:async()=>({...current,imageUrls:[current.imageUrl,'assets/second.jpg','assets/third.jpg']}),
+      publishStoreProductPhoto:async(id,args)=>{
+        calls.push({...args});
+        if(calls.length===1)throw Object.assign(Error(),{code:'unavailable'});
+        return {...current,slot:2,imageUrl:newer,superseded:true};
+      }};
+    await b.open(db);b.slot(2).click();await b.choose();b.action('publish').click();
+    await until(()=>b.action('publish')?.textContent==='Retry same photo');
+    assert.equal(b.slot(3).disabled,true);assert.equal(events.length,0);
+    b.remount(db);b.slot(3).click();b.action('publish').click();await until(()=>events.length===1);
+    assert.equal(calls.length,2);assert.equal(calls[0].slot,2);assert.equal(calls[1].slot,2);
+    assert.equal(calls[0].expectedImageUrl,'assets/second.jpg');assert.equal(calls[1].expectedImageUrl,calls[0].expectedImageUrl);
+    assert.equal(calls[0].operationId,calls[1].operationId);assert.equal(calls[0].blob,calls[1].blob);
+    assert.deepEqual(events[0],{itemId:item.id,slot:2,imageUrl:newer});
+    b.slot(1).click();assert.equal(b.host.querySelector('img').src,'https://shop.gardenerandson.com/assets/current.jpg');
+    b.slot(3).click();assert.equal(b.host.querySelector('img').src,'https://shop.gardenerandson.com/assets/third.jpg');
+    b.dom.window.close();checks++;
+  }
+  {
+    const b=browser(),events=[];let reads=0;
+    b.w.addEventListener('gs-product-photo-published',e=>events.push({...e.detail}));
+    const db={getStoreProductPhoto:async()=>({...current,imageUrls:[current.imageUrl,'assets/second.jpg',++reads===1?null:'assets/third.jpg']}),
+      publishStoreProductPhoto:async()=>{throw Object.assign(Error(),{code:'conflict'})}};
+    await b.open(db);b.slot(3).click();await b.choose();b.action('publish').click();
+    await until(()=>b.action('reload'));assert.equal(events.length,0);
+    b.action('reload').click();await until(()=>b.action('library'));
+    assert.equal(b.slot(3).getAttribute('aria-pressed'),'true');
+    assert.equal(b.host.querySelector('img').src,'https://shop.gardenerandson.com/assets/third.jpg');
+    assert.equal(b.action('publish'),null);b.dom.window.close();checks++;
+  }
+  console.log(`PASS ${checks} photo UI checks: JPEG bounds/metadata separation, explicit publication, eligibility, draft and retry recovery, real stock editor, three sequential positions, independent replacements and per-slot conflict handling.`);
 })().catch(error=>{console.error(error);process.exitCode=1});

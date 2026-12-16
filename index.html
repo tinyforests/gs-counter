@@ -255,13 +255,22 @@ label.field span,.stats span{font-family:var(--mono);font-size:11px;text-transfo
   .product-photos figcaption{font-size:14px;margin-top:6px}
   .product-photos .actions{margin-top:16px}
   .product-photos progress{display:block;width:min(100%,360px);margin:12px 0}
+  .photo-queue-row{display:flex;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid var(--line)}
+  .photo-queue-row .photo-item{flex:1;text-align:left;min-width:0;background:none;border:0;padding:6px 0;cursor:pointer;overflow-wrap:anywhere}
+  .photo-item small{display:block;color:var(--ink-soft);font-size:14px;margin-top:4px}
+  .photo-queue-row .btn{font-size:15px;min-height:46px;padding:0 14px}
+  .photo-queue-editor{padding:0 0 20px;border-bottom:1px solid var(--line)}
+  .photo-queue-editor .product-photos{border:0;margin:0;padding-top:12px}
+  .photo-queue-editor .btn{padding-inline:16px}
+  .photo-queue-header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+  .photo-queue-header p{margin:0}
 </style>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
 <script src="config.js"></script>
-<script src="backend.js?v=a1660de776eb"></script>
+<script src="backend.js?v=ca74c9809682"></script>
 <script src="plant-species.js"></script>
 <script src="plant-picker.js"></script>
-<script src="product-photos.js?v=86f72e8bd476"></script>
+<script src="product-photos.js?v=c15d2d272839"></script>
 <script src="reports.js?v=5642505e84a5"></script>
 <script>
 window.addEventListener("error", e => {
@@ -613,6 +622,9 @@ window.addEventListener("error", e => {
   /* ---------- nav ---------- */
   $nav.addEventListener("click", e => {
     const b = e.target.closest("[data-view]"); if (!b) return;
+    if (b.dataset.view === "stock" && S.view !== "stock" && S.stockFilter === "photos") {
+      photoQueue = null; S.editItem = null;
+    }
     S.view = b.dataset.view;
     if (S.view === "orders") { refreshStoreOrders(); return; }
     if (S.view === "sale" && S.step === 4) { S.step = 0; S.draft = freshDraft(); }
@@ -1391,6 +1403,57 @@ window.addEventListener("error", e => {
   }
 
   /* ---------- stock ---------- */
+  // Only request shop metadata when a steward wants the photography list.
+  // Stock comes from the current studio, never a cached or fallback shop file.
+  let photoQueue = null;
+  const needsPhoto = item => {
+    const meta = photoQueue?.rows?.get(item.id);
+    return meta?.published && meta.eligible && !meta.imageUrl;
+  };
+  const photoCountText = count => count === 1 ? '1 still needs a photo' : count + ' still need a photo';
+  function photoCandidates(){
+    return S.items.filter(i => !i.archived && !i.scientificName && !i.plantSize && onHand(i) > 0);
+  }
+  function checkShopPhotos(items){
+    const ids = items.map(i => i.id);
+    const key = S.studio + '|' + ids.join(',');
+    if (photoQueue?.key === key) return;
+    S.editItem = null;
+    const request = photoQueue = { key, rows:null, failed:false, published:new Set() };
+    if (!ids.length) { request.rows = new Map(); return; }
+    (async () => {
+      try {
+        const rows = await S.db.getStoreProductPhotos(ids);
+        const map = new Map(rows.map(row => [row.itemId, row]));
+        if (map.size !== ids.length || !ids.every(id => map.has(id))) throw new Error('Incomplete photo list');
+        request.rows = map;
+      } catch { request.failed = true; }
+      if (photoQueue === request && S.view === 'stock' && S.stockFilter === 'photos') safeRender();
+    })();
+  }
+  function photoQueueRow(i){
+    const open = S.editItem === i.id;
+    const id = esc(i.id);
+    return `<div class="photo-queue-row">
+      <button class="photo-item" data-open="${id}" aria-expanded="${open}">${esc(i.name)}
+        <small>${i.sku ? esc(i.sku) + ' · ' : ''}${onHand(i)} on hand</small>
+      </button>
+      <button class="btn ghost" data-open="${id}" aria-label="${open?'Close photos for':'Add photo for'} ${esc(i.name)}">${open?'Close':'Add photo'}</button>
+    </div>${open ? `<div class="photo-queue-editor"><section data-product-photo hidden></section>
+      <button class="btn text" data-open="${id}">Done with this item</button></div>` : ''}`;
+  }
+  window.addEventListener('gs-product-photo-published', event => {
+    const { itemId, slot, imageUrl } = event.detail || {};
+    if (slot !== 1 || !imageUrl || !photoQueue) return;
+    photoQueue.published.add(itemId);
+    if (S.view !== 'stock' || S.stockFilter !== 'photos' || !photoQueue.rows) return;
+    // Keep the editor in place for shots two and three, even as the count falls.
+    if (S.editItem === itemId) {
+      const count = photoCandidates().filter(i => needsPhoto(i) && !photoQueue.published.has(i.id)).length;
+      const label = document.getElementById('photoQueueCount');
+      if (label) label.textContent = photoCountText(count);
+    } else if (!S.editItem) safeRender();
+  });
   function onlinePlantOrdersHtml(){
     const orders = [...S.onlinePlantOrders, ...S.onlineCartOrders]
       .sort((a,b) => (Date.parse(b.paidAt) || 0) - (Date.parse(a.paidAt) || 0)).slice(0,100);
@@ -1425,7 +1488,12 @@ window.addEventListener("error", e => {
     const lastCount = S.moves.find(m => m.type === "stocktake" && m.studio === S.studio);
 
     const plants = S.items.filter(i => i.scientificName);
-    const candidates = S.stockFilter === "plants" ? plants : S.items;
+    const photoMode = S.stockFilter === 'photos';
+    const inStock = photoMode ? photoCandidates() : [];
+    if (photoMode) checkShopPhotos(inStock);
+    const missing = photoMode ? inStock.filter(i => needsPhoto(i) && !photoQueue.published.has(i.id)) : [];
+    const candidates = photoMode ? inStock.filter(i => needsPhoto(i) && (!photoQueue.published.has(i.id) || S.editItem === i.id))
+      : S.stockFilter === "plants" ? plants : S.items;
     const aliases = new Map(((window.GS_PLANT_SPECIES || {}).plants || []).map(p =>
       [p.scientificName, (p.commonNames || []).join(" ")]));
     const q = S.itemQuery.trim().toLowerCase();
@@ -1436,7 +1504,12 @@ window.addEventListener("error", e => {
 
     $app.innerHTML = `
       <h2>Stock${ONE_STUDIO ? "" : " at " + esc(studioName(S.studio))}</h2>
-      <p class="lede">Everything you sell, what it costs and how many are left. Tap an item to change its name, price or tag number.</p>
+      <div class="actions" style="margin:12px 0 18px" role="group" aria-label="Stock category">
+        <button class="chip" data-stock-filter="all" aria-pressed="${S.stockFilter === 'all'}">All items (${S.items.length})</button>
+        <button class="chip" data-stock-filter="plants" aria-pressed="${S.stockFilter === 'plants'}">Plants (${plants.length})</button>
+        ${S.canWrite ? `<button class="chip" data-stock-filter="photos" aria-pressed="${photoMode}">In stock · needs photo</button>` : ''}
+      </div>
+      ${photoMode ? '' : `<p class="lede">Everything you sell, what it costs and how many are left. Tap an item to change its name, price or tag number.</p>
       <div class="stats">
         <div><b>${units}</b><span>units on hand</span></div>
         <div><b>${money(value)}</b><span>at retail</span></div>
@@ -1448,17 +1521,19 @@ window.addEventListener("error", e => {
         <button class="btn ghost" id="history">Recent changes</button>
         <button class="btn" id="startCount">Do a stocktake</button>
       </div>` : ""}
-      <p class="note">${lastCount ? `Last counted ${new Date(lastCount.at).toLocaleDateString("en-AU",{day:"numeric",month:"short",year:"numeric"})}.` : "No stocktake recorded here yet."}</p>
+      <p class="note">${lastCount ? `Last counted ${new Date(lastCount.at).toLocaleDateString("en-AU",{day:"numeric",month:"short",year:"numeric"})}.` : "No stocktake recorded here yet."}</p>`}
 
-      <div class="actions" style="margin-top:22px" role="group" aria-label="Stock category">
-        <button class="chip" data-stock-filter="all" aria-pressed="${S.stockFilter === 'all'}">All items (${S.items.length})</button>
-        <button class="chip" data-stock-filter="plants" aria-pressed="${S.stockFilter === 'plants'}">Plants (${plants.length})</button>
-      </div>
       ${S.stockFilter === 'plants' ? '<p class="note">Plant prices include GST. “Not counted” means an on-hand quantity has not been recorded.</p>' : ''}
       <div class="scanbar" style="margin-top:14px">
-        <input id="itemFind" aria-label="Find stock" placeholder="Find by plant, common name or number" value="${esc(S.itemQuery)}" autocomplete="off">
+        <input id="itemFind" aria-label="Find stock" placeholder="${photoMode?'Find by product name or number':'Find by plant, common name or number'}" value="${esc(S.itemQuery)}" autocomplete="off">
       </div>
-      <p class="note" style="margin:-6px 0 10px">${shown.length} of ${S.items.length} item${S.items.length===1?"":"s"}</p>
+      ${photoMode ? `<div class="photo-queue-header">
+        <p class="note" id="photoQueueCount" role="status">${photoQueue.failed ? 'Couldn’t load shop photos. Please try again.' : !photoQueue.rows ? 'Checking shop photos…' : photoCountText(missing.length)}</p>
+        <button class="btn text" id="reloadPhotos" ${!photoQueue.rows && !photoQueue.failed?'disabled':''}>${photoQueue.failed?'Retry':'Refresh list'}</button>
+      </div>
+      <p class="note">Published shop items with stock on hand and no main photo. Add up to three shots before closing the item.</p>
+      ${!photoQueue.rows ? '' : shown.length ? shown.map(photoQueueRow).join('') : `<div class="empty">${q && missing.length?'No matching items need a photo.':'Every in-stock shop product has a photo.'}</div>`}`
+      : `<p class="note" style="margin:-6px 0 10px">${shown.length} of ${S.items.length} item${S.items.length===1?"":"s"}</p>
 
       <!-- Above the list, like the sale screen's off-list adder: a new piece
            gets entered while it is in your hand, and the list is ~190 rows
@@ -1480,14 +1555,19 @@ window.addEventListener("error", e => {
       <div class="item-head"><span>No.</span><span>Item</span><span class="r">Price</span><span class="r">On hand</span><span></span></div>
       ${shown.length ? shown.map(itemRow).join("") : `<div class="empty">${q ? "Nothing matches that." : "No items yet. Add your first above."}</div>`}
 
-      ${S.downloads && tracked.length ? `<div class="actions"><button class="btn ghost wide" id="csv">Download stock as CSV</button></div>` : ""}`;
+      ${S.downloads && tracked.length ? `<div class="actions"><button class="btn ghost wide" id="csv">Download stock as CSV</button></div>` : ""}`}`;
 
     const $find = document.getElementById("itemFind");
     $app.querySelectorAll('[data-stock-filter]').forEach(button => button.onclick = () => {
+      if (photoMode && button.dataset.stockFilter === 'photos') return;
+      if (button.dataset.stockFilter === 'photos' || photoMode) {
+        S.itemQuery = ''; S.stockMode = null; photoQueue = null;
+      }
       S.stockFilter = button.dataset.stockFilter; S.editItem = null; render();
     });
     $find.oninput = () => {
       S.itemQuery = $find.value;
+      if (photoMode) S.editItem = null;
       render();
       const el = document.getElementById("itemFind");
       if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
@@ -1501,6 +1581,14 @@ window.addEventListener("error", e => {
     $app.querySelectorAll("[data-open]").forEach(b => b.onclick = () => {
       S.editItem = S.editItem === b.dataset.open ? null : b.dataset.open; render();
     });
+    if (photoMode) {
+      document.getElementById('reloadPhotos').onclick = () => { photoQueue = null; S.editItem = null; render(); };
+      const host = $app.querySelector('[data-product-photo]');
+      if (host && window.GSProductPhotos) window.GSProductPhotos.mount(host, {
+        item: shown.find(i => i.id === S.editItem), canWrite: S.canWrite, db: S.db,
+      });
+      return;
+    }
     $app.querySelectorAll("[data-add]").forEach(b => b.onclick = () => receive(b.dataset.add));
     $app.querySelectorAll("[data-sub]").forEach(b => b.onclick = () => adjustOne(b.dataset.sub, -1));
     wireItemEditor();

@@ -62,17 +62,28 @@
     if (state.draft) URL.revokeObjectURL(state.draft.url);
     state.draft = null;
   }
-  function resultFor(state, result) {
+  function resultFor(state, result, slot) {
     if (!result || result.itemId !== state.item.id || typeof result.eligible !== 'boolean' || typeof result.published !== 'boolean'
+        || (slot && (result.slot === undefined ? 1 : result.slot) !== slot)
         || (result.imageUrl !== null && result.imageUrl !== '' && !imageURL(result.imageUrl))) {
       throw error('Could not confirm the current shop photo.', 'unavailable');
     }
-    return { ...result, eligible: result.eligible && result.published === true };
+    // A publish response describes just its own position, including on a replay.
+    // Leave the other positions untouched, even when replacing the main shot.
+    const urls = slot ? state.current.imageUrls.slice() : result.imageUrls || [result.imageUrl, null, null];
+    if (slot) urls[slot - 1] = result.imageUrl;
+    if (!Array.isArray(urls) || urls.length !== 3 || urls.some(url => url != null && url !== '' && !imageURL(url))) {
+      throw error('Could not confirm the current shop photos.', 'unavailable');
+    }
+    return { ...result, imageUrl: urls[0], imageUrls: urls, eligible: result.eligible && result.published === true };
   }
+  const currentUrl = state => state.current.imageUrls[state.slot - 1];
+  const slotName = slot => slot === 1 ? 'Main photo' : 'Photo ' + slot;
   async function load(state) {
     state.phase = 'loading'; state.message = 'Checking the current shop photo…'; draw(state);
     try {
       state.current = resultFor(state, await state.db.getStoreProductPhoto(state.item.id));
+      while (state.slot > 1 && !state.current.imageUrls[state.slot - 2]) state.slot--;
       state.phase = 'idle';
       state.message = state.current.eligible ? '' : 'Photos can be published only for existing active products in the shop. This item has not been changed.';
     } catch (_) {
@@ -80,9 +91,9 @@
     }
     draw(state);
   }
-  async function select(state, input) {
+  async function select(state, input, slot) {
     const file = input.files && input.files[0]; input.value = '';
-    if (!file || !['idle', 'draft', 'invalid'].includes(state.phase)) return;
+    if (!file || state.slot !== slot || !['idle', 'draft', 'invalid'].includes(state.phase)) return;
     state.phase = 'processing'; state.message = 'Preparing a smaller photo on this device…'; draw(state);
     try {
       const prepared = await api.resizeImage(file);
@@ -90,7 +101,7 @@
         throw error('Could not prepare a photo small enough to upload.');
       }
       discard(state);
-      state.draft = { ...prepared, url: URL.createObjectURL(prepared.blob), operationId: crypto.randomUUID(), expectedImageUrl: state.current.imageUrl };
+      state.draft = { ...prepared, slot, url: URL.createObjectURL(prepared.blob), operationId: crypto.randomUUID(), expectedImageUrl: currentUrl(state) };
       state.phase = 'draft'; state.message = 'Preview only. Nothing has been uploaded yet.';
     } catch (failure) {
       state.phase = state.draft ? 'draft' : 'idle';
@@ -105,19 +116,24 @@
     state.phase = 'publishing'; state.progress = null; state.message = 'Publishing photo. Keep this page open…'; draw(state);
     try {
       const result = resultFor(state, await state.db.publishStoreProductPhoto(state.item.id, {
-        blob: draft.blob, operationId: draft.operationId, expectedImageUrl: draft.expectedImageUrl,
+        slot: draft.slot, blob: draft.blob, operationId: draft.operationId, expectedImageUrl: draft.expectedImageUrl,
       }, value => {
         if (state.phase !== 'publishing') return;
         state.progress = typeof value === 'number' && Number.isFinite(value) ? Math.min(100, Math.max(0, value)) : null;
         state.message = ({ preparing: 'Preparing the photo upload…', uploading: 'Uploading the photo…', publishing: 'Publishing the shop photo…' })[value] || 'Publishing photo. Keep this page open…';
         draw(state);
-      }));
+      }), draft.slot);
       state.current = result; discard(state); state.phase = 'idle';
       state.message = !result.published
         ? 'Your earlier photo was saved, but this item is no longer published in the shop.'
         : result.superseded
-        ? 'Your earlier photo was published, but another steward has since replaced it. The current shop photo is shown above.'
+        ? 'Your earlier photo was published, but another steward has since replaced it. The current shop photo is shown below.'
         : 'Photo published to the shop. Customers will see it when the catalogue next loads.';
+      if (result.published) {
+        window.dispatchEvent(new CustomEvent('gs-product-photo-published', {
+          detail: { itemId: state.item.id, slot: draft.slot, imageUrl: result.imageUrls[draft.slot - 1] },
+        }));
+      }
     } catch (failure) {
       if (failure.code === 'conflict') {
         state.phase = 'conflict'; state.message = 'This product or its photo changed while you were working. Reload the current photo, then choose again. Your photo has not replaced the newer one.';
@@ -134,9 +150,9 @@
     const host = state.host;
     if (!host || !host.isConnected) return;
     host.replaceChildren(); host.className = 'product-photos';
-    host.setAttribute('aria-label', 'Shop photo');
+    host.setAttribute('aria-label', 'Shop photos');
     host.setAttribute('aria-busy', String(['loading', 'processing', 'publishing'].includes(state.phase)));
-    host.append(element('h3', 'Shop photo'));
+    host.append(element('h3', 'Shop photos'));
     const status = element('p', state.message, 'note'); status.setAttribute('role', 'status'); status.setAttribute('aria-live', 'polite'); host.append(status);
     const actions = element('div', undefined, 'actions');
     function button(label, handler, disabled = false, name = '') {
@@ -149,11 +165,39 @@
       img.src = url; img.alt = caption + ': ' + state.item.name;
       img.referrerPolicy = 'no-referrer'; figure.append(img, element('figcaption', caption)); host.append(figure);
     }
-    if (state.current && imageURL(state.current.imageUrl)) preview(imageURL(state.current.imageUrl), 'Current shop photo');
     if (state.phase === 'load_error') { button('Retry photo check', () => load(state), false, 'reload'); host.append(actions); return; }
-    if (!state.current || !state.current.eligible) return;
-    if (state.draft) preview(state.draft.url, 'New photo preview');
-    host.append(element('p', 'Publishing makes this photo public on the shop and replaces its current photo. It does not change the item’s price, stock or publication status.', 'note'));
+    if (!state.current || !state.current.eligible || state.phase === 'loading') return;
+    const urls = state.current.imageUrls;
+    const positions = element('div', undefined, 'filters');
+    positions.setAttribute('role', 'group'); positions.setAttribute('aria-label', 'Choose a shop photo');
+    for (let slot = 1; slot <= 3; slot++) {
+      const filled = !!urls[slot - 1], waiting = slot > 1 && !urls[slot - 2];
+      const control = element('button', slot === 1 ? 'Main' : slotName(slot), 'chip');
+      control.type = 'button'; control.dataset.photoSlot = String(slot);
+      control.setAttribute('aria-pressed', String(slot === state.slot));
+      control.disabled = waiting || state.phase !== 'idle';
+      control.style.cssText = 'min-height:54px;flex:1 1 0;padding:7px 4px;line-height:1.35';
+      const detail = element('span', filled ? 'Published' : waiting ? 'Locked' : 'Add');
+      detail.style.cssText = 'display:block;font-size:12px;opacity:.82';
+      control.append(detail);
+      control.onclick = () => {
+        if (waiting || state.phase !== 'idle') return;
+        state.slot = slot; state.message = ''; draw(state);
+        host.querySelector('[data-photo-slot="' + slot + '"]')?.focus({ preventScroll: true });
+      };
+      positions.append(control);
+    }
+    host.append(positions);
+    if (imageURL(currentUrl(state))) preview(imageURL(currentUrl(state)), slotName(state.slot) + ' on the shop');
+    if (state.draft) preview(state.draft.url, slotName(state.draft.slot) + ' preview');
+    const tip = state.draft
+      ? 'Publishing makes this photo public on the shop. Only the selected photo changes.'
+      : !urls[0] ? 'Add the main photo first. This is the cover customers see in the shop.'
+      : !currentUrl(state) ? 'Take or choose a photo for this view. The main photo stays on the cover.'
+      : !urls[1] ? 'The main photo is the cover. Select Photo 2 to add another view.'
+      : !urls[2] ? 'Select Photo 3 to add a third view. The main photo stays on the cover.'
+      : 'Select a photo to replace it. The main photo is the shop cover.';
+    host.append(element('p', tip, 'note'));
     if (state.phase === 'publishing') {
       const progress = element('progress'); progress.max = 100;
       progress.setAttribute('aria-label', 'Photo upload progress');
@@ -165,14 +209,15 @@
       const input = element('input'); input.type = 'file'; input.accept = 'image/*'; input.hidden = true;
       input.setAttribute('aria-label', label);
       if (camera) input.setAttribute('capture', 'environment');
-      input.onchange = () => select(state, input); host.append(input);
+      const slot = state.slot;
+      input.onchange = () => select(state, input, slot); host.append(input);
       button(label, () => input.click(), locked, camera ? 'camera' : 'library');
     }
     if (state.draft) {
       if (state.phase === 'conflict') {
         button('Reload current photo', () => { discard(state); load(state); }, false, 'reload');
       } else {
-        const publishLabel = state.phase === 'uncertain' ? 'Retry same photo' : state.current.imageUrl ? 'Replace photo' : 'Publish photo';
+        const publishLabel = state.phase === 'uncertain' ? 'Retry same photo' : currentUrl(state) ? 'Replace photo' : 'Publish photo';
         const b = button(publishLabel, () => publish(state), !['draft', 'uncertain'].includes(state.phase), 'publish'); b.className = 'btn';
         button('Cancel photo', () => { discard(state); state.phase = 'idle'; state.message = 'Photo preview cancelled. The current shop photo is unchanged.'; draw(state); }, locked, 'cancel');
       }
@@ -183,7 +228,7 @@
   function mount(host, { item, canWrite, db }) {
     if (!host) return;
     host.replaceChildren();
-    if (!canWrite || !item || item.archived || item.scientificName || !db
+    if (!canWrite || !item || item.archived || item.scientificName || item.plantSize || !db
         || typeof db.getStoreProductPhoto !== 'function' || typeof db.publishStoreProductPhoto !== 'function') { host.hidden = true; return; }
     host.hidden = false;
     let items = states.get(db); if (!items) { items = new Map(); states.set(db, items); }
@@ -193,7 +238,7 @@
     }
     let state = items.get(item.id);
     if (!state) {
-      state = { host, db, item, phase: 'loading', message: '', current: null, draft: null };
+      state = { host, db, item, slot: 1, phase: 'loading', message: '', current: null, draft: null };
       items.set(item.id, state); load(state);
     } else {
       state.host = host; state.item = item;

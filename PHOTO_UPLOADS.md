@@ -1,10 +1,17 @@
 # Store product photos — backend contract
 
-The migration `supabase/migrations/20261213062353_store_product_photos.sql`
-adds one-photo replacement for **already published, active, non-plant store
-products**. It does not publish new items or alter prices, stock, orders or sales.
-The Counter adapter and phone interface are separate files maintained by the
-application owner.
+Apply `supabase/migrations/20261213062353_store_product_photos.sql` followed by
+`supabase/migrations/20261216230116_store_product_gallery.sql` for up to three
+photos on **published, active, non-plant store products**. Existing covers and
+older upload operations keep their original position. The public catalogue
+returns the cover as `image_url` and the ordered list as `image_urls`.
+
+In **Stock → In stock · needs photo**, stewards see published items with a
+positive count at this studio and no main photo. Tap **Add photo**, then
+**Take photo** or **Choose photo** and **Publish photo**. The count drops
+after the first photo. The editor stays open for Photo 2 and Photo 3 until
+the steward taps **Done with this item**. To add or replace shots later,
+open the item under **All items → Shop photos**.
 
 ## Deploy and bind the environment
 
@@ -36,27 +43,30 @@ Each read/write rechecks `auth.uid()`, the database steward allowlist, and a liv
 role of `admin` or `steward`. User metadata supplies no authority.
 
 1. `store_get_product_photos(p_item_ids uuid[] default null)` returns an array of
-   `{item_id,image_url,published,eligible}`. Requested missing or ineligible items
+   `{item_id,image_url,image_url_2,image_url_3,published,eligible}`. Missing or ineligible items
    fail closed. Null lists up to 1,000 curated items; explicit lists have a 1,000
    ID limit.
 2. Generate and retain one operation UUID for the selected product/photo.
    `store_prepare_product_photo(p_operation_id uuid,p_item_id uuid,
    p_expected_image_url text,p_content_type text,p_size_bytes bigint)` freezes
-   the current URL, actor, product, MIME and size. Pass null for no previous photo.
+   the main photo's URL, actor, product, MIME and size. For extra shots call
+   `store_prepare_gallery_photo` with the same arguments and `p_slot integer`
+   set to 2 or 3. Pass the expected URL for that position or null for a new
+   shot. Each preceding position must already have a photo.
 3. Upload the selected file using the returned bucket/path and the signed-in
    Supabase client, with `upsert:false` and the returned MIME. No signed upload
    token is required. The client should decode/re-encode phone photos to a small
    JPEG before preparation; server limits also permit PNG/WebP up to 5 MiB.
 4. Call `store_publish_product_photo(p_operation_id uuid)` with the same ID.
    It checks Storage owner, exact MIME/size and current product eligibility, then
-   compares the product's current URL with the frozen expected URL under a row
+   compares the selected position's URL with the frozen expected URL under a row
    lock. A stale edit fails instead of overwriting another steward's photo.
 
 Prepare and publish return the same shape:
 
 ```text
 operation_id, item_id, bucket, path, content_type, size_bytes, max_bytes,
-expected_image_url, image_url, current_image_url, uploaded,
+expected_image_url, image_url, current_image_url, slot, uploaded,
 status: prepared|published, product_published
 ```
 
@@ -100,7 +110,7 @@ steward, inventory, payment or order policy is changed.
 
 ```sh
 cd test
-node --test product-photos.test.js
+npm test
 ```
 
 The PGlite suite executes the real migration with a minimal Storage metadata
@@ -109,8 +119,9 @@ first-photo null CAS, competing replacements, superseded success, file metadata,
 publication eligibility and unchanged inventory/history. It does **not** simulate
 file bytes, MIME sniffing, CDN, CORS or the hosted Storage HTTP service.
 
-`supabase/tests/store_product_photos_readiness.sql` is staging-bound and ends in
-ROLLBACK. It probes grants, real RPC preparation/replay and missing-file denial
+`supabase/tests/store_product_photos_readiness.sql` and
+`supabase/tests/store_product_gallery_readiness.sql` run on staging and end in
+ROLLBACK. They probe grants, real RPC preparation/replay and missing-file denial
 without creating a Storage object or changing a product. Before production,
 complete a real hosted upload from the signed-in Counter, verify the image in
 the public catalogue, and check that prices/stock stayed unchanged. Confirm an
