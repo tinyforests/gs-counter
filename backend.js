@@ -636,6 +636,25 @@
   }
   const db = {
     collection,
+    async setNoteDone(id, done){
+      const before = cache.notes.find(n => n.id === id);
+      if (!before || typeof done !== "boolean" || before.done !== !done) throw new Error("Note changed");
+      try {
+        // Only change the state shown on the button. PostgREST can accept an
+        // update matching zero rows, so require the actual saved row back.
+        const {data,error} = await sb.from("notes").update({done}).eq("id",id).eq("done",!done)
+          .select("id,done").single();
+        if (error || data?.id !== id || data.done !== done) throw mkErr(error || "Note update unconfirmed");
+        // A newer realtime snapshot takes precedence over a delayed response.
+        if (cache.notes.includes(before)) {
+          before.done = done;
+          subs.notes.forEach(s => s.cb(snapshot("notes")));
+        }
+      } finally {
+        // Also reconcile conflicts and lost responses, without retrying a write.
+        await refetch("notes");
+      }
+    },
     // Inclusive Melbourne business dates. Sales: id/createdAt/day/studio,
     // customerName/lines/total/itemCount/method/note/voided. Visits: id/at/day/
     // studio. Notes: id/at/day/studio/body/kind/done/stewardEmail. Nullable fields

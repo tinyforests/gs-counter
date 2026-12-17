@@ -334,7 +334,7 @@ label.field span,.stats span{font-family:var(--mono);font-size:11px;text-transfo
 </style>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
 <script src="config.js"></script>
-<script src="backend.js?v=5fbbbdbea9d9"></script>
+<script src="backend.js?v=38674862ea48"></script>
 <script src="plant-species.js"></script>
 <script src="plant-picker.js"></script>
 <script src="product-photos.js?v=51a4c9f2633b"></script>
@@ -478,9 +478,8 @@ window.addEventListener("error", e => {
     render();
   }
 
+  const pendingNotes = new Set();
   function renderNote(){
-    const today = todayNotes();
-    const open = openRequests();
     $app.innerHTML = `
       <h2>Notes</h2>
       <p class="lede">Anything worth remembering — what someone asked for, what sold out, who to call back.</p>
@@ -494,9 +493,7 @@ window.addEventListener("error", e => {
         <button class="btn ghost" id="back">Back</button>
         <button class="btn" id="save" ${S.noteDraft.trim()?"":"disabled"}>Save</button>
       </div>
-      ${open.length ? `<h2>Open requests</h2>${open.map(noteRow).join("")}` : ""}
-      <h2>Today</h2>
-      ${today.length ? today.map(noteRow).join("") : `<div class="empty">Nothing noted yet today.</div>`}`;
+      <div id="noteLists"></div>`;
 
     const $b = document.getElementById("noteBody");
     $b.oninput = () => { S.noteDraft = $b.value; document.getElementById("save").disabled = !$b.value.trim(); };
@@ -504,19 +501,52 @@ window.addEventListener("error", e => {
     $app.querySelectorAll("[data-kind]").forEach(x => x.onclick = () => { S.noteKind = x.dataset.kind; render(); });
     document.getElementById("back").onclick = () => { S.view = "sale"; render(); };
     document.getElementById("save").onclick = saveNote;
-    $app.querySelectorAll("[data-done]").forEach(x => x.onclick = async () => {
-      const n = S.notes.find(y => y.id === x.dataset.done); if (!n) return;
-      try { await S.db.doc("notes/" + n.id).update({ done: !n.done }); } catch(e){ toast("Couldn't update that."); }
-    });
-    setTimeout(() => $b.focus(), 30);
+    document.getElementById("noteLists").onclick = changeNoteStatus;
+    renderNoteLists();
+    setTimeout(() => { if ($b.isConnected && document.activeElement === document.body) $b.focus(); }, 30);
+  }
+
+  // Refresh only the lists. Keep the draft, note type, focus and caret intact.
+  function renderNoteLists(){
+    const lists = document.getElementById("noteLists");
+    if (!lists || S.view !== "note") return;
+    const expanded = lists.querySelector("details")?.open;
+    const today = todayNotes(), open = openRequests();
+    const earlier = S.notes.filter(n => n.kind === "request" && n.done && n.day !== dayKey(Date.now()));
+    lists.innerHTML = `
+      ${open.length ? `<h2>Open requests</h2>${open.map(noteRow).join("")}` : ""}
+      <h2>Today</h2>
+      ${today.length ? today.map(noteRow).join("") : `<div class="empty">Nothing noted yet today.</div>`}
+      ${earlier.length ? `<details class="custom" ${expanded ? "open" : ""}><summary>Earlier completed requests (${earlier.length})</summary>${earlier.map(noteRow).join("")}</details>` : ""}`;
+  }
+
+  async function changeNoteStatus(event){
+    const button = event.target.closest("[data-done]");
+    if (!button || button.disabled || !S.db) return;
+    const id = button.dataset.done, done = button.dataset.next === "true";
+    if (pendingNotes.has(id)) return;
+    pendingNotes.add(id);
+    renderNoteLists();
+    try {
+      await S.db.setNoteDone(id, done);
+      if (S.view === "note" && S.notes.some(n => n.id === id && n.done === done)) {
+        toast(done ? "Marked done." : "Reopened.");
+      }
+    } catch(e){
+      toast("Couldn't confirm the change. Check the note and try again.");
+    } finally {
+      pendingNotes.delete(id);
+      renderNoteLists();
+    }
   }
 
   function noteRow(n){
     const when = new Date(n.at).toLocaleString("en-AU", { day:"numeric", month:"short", hour:"numeric", minute:"2-digit" });
-    return `<div class="sale ${n.done?"voided":""}">
-      <div class="row split"><span>${n.kind === "request" ? `<span class="tag">Request</span> ` : ""}${esc(n.body)}</span></div>
-      <div class="t">${esc(when)}${n.stewardEmail ? " · " + esc(shortSteward(n.stewardEmail)) : ""}</div>
-      <button class="void" style="color:var(--ink-soft)" data-done="${esc(n.id)}">${n.done ? "Reopen" : "Mark done"}</button>
+    const pending = pendingNotes.has(n.id);
+    return `<div class="sale">
+      <div class="row split"><span class="${n.done ? "voided" : ""}">${n.kind === "request" ? `<span class="tag">Request</span> ` : ""}${esc(n.body)}</span></div>
+      <div class="t">${n.done ? "Done · " : ""}${esc(when)}${n.stewardEmail ? " · " + esc(shortSteward(n.stewardEmail)) : ""}</div>
+      <button class="void" style="color:var(--ink-soft);min-height:44px" data-done="${esc(n.id)}" data-next="${!n.done}" ${pending ? "disabled" : ""}>${pending ? "Saving…" : n.done ? "Reopen" : "Mark done"}</button>
     </div>`;
   }
 
@@ -634,7 +664,14 @@ window.addEventListener("error", e => {
       S.visits = snap.docs.map(d => ({ id: d.id, ...d.data() })); safeRender();
     }, err => { console.warn(err); });
     db.collection("notes").onSnapshot(snap => {
-      S.notes = snap.docs.map(d => ({ id: d.id, ...d.data() })); safeRender();
+      window.GSReports?.invalidate?.(db);
+      S.notes = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+      renderNoteLists();
+      const link = document.getElementById("goNote");
+      if (link) {
+        const open = openRequests().length;
+        link.textContent = "Add a note" + (open ? " (" + open + ")" : "");
+      }
     }, err => { console.warn(err); });
     for (const [table, key] of [['plant_online_orders', 'onlinePlantOrders'], ['plant_cart_orders', 'onlineCartOrders']]) {
       db.collection(table).onSnapshot(snap => {
