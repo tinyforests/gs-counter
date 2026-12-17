@@ -28,6 +28,7 @@ jobs:
         run: |
           mkdir _site
           cp index.html backend.js config.js plant-species.js plant-picker.js product-photos.js reports.js .nojekyll _site/
+          cp -R photo-background _site/
           # CNAME must be inside the published tree, or the custom domain
           # reverts on the next deploy.
           cp CNAME _site/

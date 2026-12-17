@@ -460,7 +460,30 @@
     return { ...(book.framed || original), book };
   }
 
-  async function resizeImage(file, frameBook = false) {
+  async function prepareBackdrop(source, original, category, signal) {
+    const backdrop = { original, category, framed:null };
+    const unchanged = () => ({ ...original, backdrop });
+    if (signal?.aborted) return unchanged();
+    try {
+      const module = import('./photo-background/v1/frame.mjs');
+      const { getMask, render } = signal ? await Promise.race([module, new Promise(resolve => {
+        signal.addEventListener('abort', () => resolve({}), {once:true});
+      })]) : await module;
+      if (signal?.aborted) return unchanged();
+      const mask = await getMask(source, category, signal);
+      if (!mask || signal?.aborted) return unchanged();
+      const output = render(source, category, mask);
+      const framed = output && await jpeg(output);
+      if (!framed || signal?.aborted) return unchanged();
+      // Keep drafts lightweight when several editors are open. Only the
+      // current JPEG can ever be submitted by the existing publish action.
+      backdrop.mask = await new Promise(resolve => mask.toBlob(resolve, 'image/png'));
+      backdrop.framed = framed;
+      return { ...framed, backdrop };
+    } catch (_) { return unchanged(); }
+  }
+
+  async function resizeImage(file, frameBook = false, category = null, signal) {
     if (!file || !file.size || file.size > MAX_INPUT_BYTES) throw error('Choose a photo smaller than 30 MB.');
     const type = String(file.type || '').toLowerCase();
     if (!(type ? /^image\/(jpeg|png|webp|heic|heif)$/.test(type) : /\.(jpe?g|png|webp|heic|heif)$/i.test(file.name || ''))) {
@@ -489,7 +512,11 @@
         context.fillRect(0, 0, canvas.width, canvas.height);
         context.drawImage(img, 0, 0, canvas.width, canvas.height);
         const prepared = await jpeg(canvas);
-        if (prepared) return frameBook ? await prepareBook(canvas, prepared) : prepared;
+        if (prepared) {
+          if (frameBook) return await prepareBook(canvas, prepared);
+          if (category === 'objects' || category === 'tools') return await prepareBackdrop(canvas, prepared, category, signal);
+          return prepared;
+        }
         edge = Math.round(edge * 0.8);
       }
       throw error('Could not make that photo small enough. Try a simpler or smaller photo.');
@@ -507,7 +534,16 @@
     state.draft = null;
   }
   const isBook = state => !state.hero && !state.plant && state.current?.category === 'books';
-  function bookMessage(draft) {
+  const mainBackdrop = (state, slot) => !state.hero && !state.plant && slot === 1
+    && ['objects', 'tools'].includes(state.current?.category) ? state.current.category : null;
+  const colourName = category => category === 'objects' ? 'clay' : 'green';
+  function previewMessage(draft) {
+    if (draft.backdrop) {
+      const { original, framed, category } = draft.backdrop;
+      if (!framed) return 'Original photo ready. For a cut-out, try one item on a plain surface with space all around it.';
+      return draft.blob === original.blob ? 'Original photo selected. The background will stay as photographed.'
+        : 'Main photo on ' + colourName(category) + '. Check the edges before publishing.';
+    }
     if (!draft.book) return 'Preview only. Nothing has been uploaded yet.';
     if (!draft.book.framed) return window.GSBookCover
       ? 'We couldn’t find all four edges. Set the corners, retake the photo or use this full view.'
@@ -519,12 +555,12 @@
   function switchPreview(state, version) {
     const draft = state.draft;
     // Never change the bytes bound to an existing publication attempt.
-    if (!draft || draft.uncertain || !['draft', 'adjusting'].includes(state.phase)) return;
+    if (!draft || draft.uncertain || !['draft', 'adjusting', 'refining'].includes(state.phase)) return;
     const url = URL.createObjectURL(version.blob);
     URL.revokeObjectURL(draft.url);
     Object.assign(draft, version, {url, operationId:crypto.randomUUID()});
     state.phase = 'draft';
-    state.message = bookMessage(draft);
+    state.message = previewMessage(draft);
     draw(state);
   }
   function resultFor(state, result, slot) {
@@ -573,19 +609,27 @@
   async function select(state, input, slot) {
     const file = input.files && input.files[0]; input.value = '';
     if (!file || state.slot !== slot || !['idle', 'draft', 'invalid'].includes(state.phase)) return;
-    state.phase = 'processing'; state.message = isBook(state) ? 'Finding the cover edges on this device…' : 'Preparing a smaller photo on this device…'; draw(state);
+    const category = mainBackdrop(state, slot);
+    state.processor = category && window.AbortController ? new AbortController() : null;
+    const timer = state.processor && setTimeout(() => state.processor?.abort(), 40000);
+    state.phase = 'processing';
+    state.message = category ? 'Separating the item from its background on this device. The first preview can take a little longer…'
+      : isBook(state) ? 'Finding the cover edges on this device…' : 'Preparing a smaller photo on this device…';
+    draw(state);
     try {
-      const prepared = await api.resizeImage(file, isBook(state));
+      const prepared = await api.resizeImage(file, isBook(state), category, state.processor?.signal);
       if (!prepared || !prepared.blob || prepared.blob.type !== 'image/jpeg' || !prepared.blob.size || prepared.blob.size > MAX_BYTES) {
         throw error('Could not prepare a photo small enough to upload.');
       }
       discard(state);
       state.draft = { ...prepared, slot, url: URL.createObjectURL(prepared.blob), operationId: crypto.randomUUID(), expectedImageUrl: currentUrl(state) };
-      state.phase = 'draft'; state.message = bookMessage(state.draft);
+      state.phase = 'draft'; state.message = previewMessage(state.draft);
     } catch (failure) {
       state.phase = state.draft ? 'draft' : 'idle';
       state.message = failure.code === 'invalid_argument' ? failure.message : 'Could not prepare that photo. Try another photo.';
     }
+    clearTimeout(timer);
+    state.processor = null;
     draw(state);
     if (state.phase === 'draft' && document.activeElement === document.body) state.host.querySelector('[data-photo-action="publish"]')?.focus();
   }
@@ -657,6 +701,10 @@
     }
     if (state.phase === 'load_error') { button('Retry photo check', () => load(state), false, 'reload'); host.append(actions); return; }
     if (!state.current || !state.current.eligible || state.phase === 'loading') return;
+    if (state.phase === 'refining') {
+      refineBackdrop(state, host, status);
+      return;
+    }
     if (state.phase === 'adjusting') {
       adjustCover(state, button, status);
       host.append(actions);
@@ -707,7 +755,10 @@
     if (isBook(state) && state.phase === 'idle') {
       host.append(element('p', 'For a sage background, photograph one closed book from above. Leave a strip of plain tabletop around all four edges.', 'note'));
     }
-    if (imageURL(currentUrl(state))) preview(imageURL(currentUrl(state)), slotName(state.slot) + (state.reference ? ' · ' + size : ' on ' + state.site));
+    if (mainBackdrop(state, state.slot) && state.phase === 'idle') {
+      host.append(element('p', 'For a ' + colourName(state.current.category) + ' background, photograph one item on a plain surface with space around it. Photos 2 and 3 keep their original backgrounds.', 'note'));
+    }
+    if (imageURL(currentUrl(state)) && !state.draft?.backdrop) preview(imageURL(currentUrl(state)), slotName(state.slot) + (state.reference ? ' · ' + size : ' on ' + state.site));
     if (state.draft) preview(state.draft.url, slotName(state.draft.slot) + ' preview');
     const tip = state.draft
       ? 'Publishing makes this photo public on ' + state.site + '. ' + (state.plant ? 'This change applies to ' + size + ' only.' : 'Only the selected photo changes.')
@@ -790,12 +841,66 @@
     }, true, 'apply-frame');
     apply.className = 'btn';
     const cancel = button('Back to preview', () => {
-      state.phase = 'draft'; state.message = bookMessage(state.draft); draw(state);
+      state.phase = 'draft'; state.message = previewMessage(state.draft); draw(state);
     }, false, 'cancel-frame');
     img.src = url;
   }
+  async function refineBackdrop(state, host, status) {
+    const draft = state.draft, { backdrop } = draft;
+    const active = () => state.phase === 'refining' && state.draft === draft && state.host === host && host.contains(status);
+    const cancel = () => {
+      if (!active()) return;
+      state.phase = 'draft'; state.message = previewMessage(draft); draw(state);
+    };
+    try {
+      const [{ mountRefiner }, { render }, source, mask] = await Promise.all([
+        import('./photo-background/v1/refine.mjs'), import('./photo-background/v1/frame.mjs'),
+        decodeCanvas(backdrop.original.blob), decodeCanvas(backdrop.mask),
+      ]);
+      if (!active()) return;
+      status.textContent = 'Brush over the faint photo to restore missing parts or erase the background.';
+      mountRefiner({host, source, mask, category:backdrop.category, onCancel:cancel, onApply:async next => {
+        const output = render(source, backdrop.category, next);
+        const framed = output && await jpeg(output);
+        const saved = framed && await new Promise(resolve => next.toBlob(resolve, 'image/png'));
+        if (!saved) throw new Error('Check the outline and try again.');
+        if (!active()) return;
+        Object.assign(backdrop, { framed, mask:saved });
+        switchPreview(state, framed);
+      }});
+    } catch (_) {
+      if (!active()) return;
+      state.phase = 'draft'; state.message = 'Could not open the edge editor. Your preview is unchanged.'; draw(state);
+    }
+  }
+
+  async function decodeCanvas(blob) {
+    const url = URL.createObjectURL(blob);
+    try {
+      const img = new Image(); img.src = url; await img.decode();
+      const canvas = element('canvas'); canvas.width = img.naturalWidth; canvas.height = img.naturalHeight;
+      canvas.getContext('2d').drawImage(img, 0, 0);
+      return canvas;
+    } finally { URL.revokeObjectURL(url); }
+  }
+
   function drawActions(state, actions, button) {
     const host = state.host;
+    if (state.phase === 'processing' && state.processor) {
+      const skip = button('Use original', () => {
+        skip.disabled = true;
+        state.processor?.abort();
+      }, false, 'skip-backdrop');
+    }
+    if (state.phase === 'draft' && state.draft?.backdrop?.framed) {
+      const {original, framed, category, mask} = state.draft.backdrop;
+      const showingFrame = state.draft.blob === framed.blob;
+      button(showingFrame ? 'Use original' : 'Use ' + colourName(category) + ' background',
+        () => switchPreview(state, showingFrame ? original : framed), false, 'toggle-backdrop');
+      if (showingFrame && mask) button('Refine edges', () => {
+        state.phase = 'refining'; state.message = 'Opening the edge editor…'; draw(state);
+      }, false, 'refine-backdrop');
+    }
     if (state.phase === 'draft' && state.draft?.book && window.GSBookCover) {
       const {original, framed} = state.draft.book;
       const showingFrame = framed && state.draft.blob === framed.blob;

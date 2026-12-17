@@ -20,6 +20,26 @@ basket and payment summary. Tap the photo or name in the list to add the
 item. Check the tag and pot size before adding a plant to the basket.
 Items without a photo remain available by name and tag.
 
+## Main photos for objects and tools
+
+Open **Stock**, choose an object or tool and select **Main**. Tap **Add image**
+or **Take photo**. Photograph a single item against a plain contrasting surface
+in even light. Leave space around the whole item, including handles and feet.
+The first cut-out on a device downloads about 16 MB of photo processing files.
+The photo stays on your device until you publish.
+
+Counter previews objects on clay and tools on Gardener Green. Check the
+edges carefully. Thin stems, reflections and busy backgrounds can confuse the
+automatic outline. Use **Refine edges** to brush missing areas back in with
+**Restore** or remove stray background with **Erase**. Adjust brush size,
+use **Undo** if needed and tap **Preview changes**.
+
+**Use original** keeps the background as photographed. Counter also offers
+the original if it cannot find a clear outline. Tap **Publish photo** or
+**Replace photo** only when the preview looks right. Keep a copy on your
+phone if you might want the original later. **Photo 2** and **Photo 3**
+keep their backgrounds. Existing gallery images stay as they are.
+
 ## Book covers
 
 Open a book in **Stock**, then choose **Add image** or **Take photo**.
