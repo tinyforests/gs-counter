@@ -1,12 +1,79 @@
 /* Shared species picker for the sale and stock adders. No network or writes. */
 (() => {
-  const plants = ((window.GS_PLANT_SPECIES || {}).plants || []);
+  const catalogue = ((window.GS_PLANT_SPECIES || {}).plants || []);
   const formats = ((window.GS_PLANT_SPECIES || {}).formats || []);
-  const normalise = s => String(s || '').trim().replace(/\s+/g, ' ').toLowerCase();
+  const clean = s => String(s || '').trim().replace(/\s+/g, ' ');
+  const normalise = s => clean(s).toLowerCase();
+  // Never promote a free-text item label to a public botanical identity.
+  function species(items) {
+    const byName = new Map(catalogue.map(p => [normalise(p.scientificName), p]));
+    for (const item of items) {
+      const key = normalise(item.scientificName);
+      if (key && validName(item.scientificName) && !item.archived && item.plantSize && !byName.has(key)) {
+        byName.set(key, {scientificName:clean(item.scientificName), commonNames:[]});
+      }
+    }
+    return byName;
+  }
+  function plantPrice(value) {
+    const text = value.trim().replace(/^\$\s*/, '');
+    return /^(?:\d{1,8}(?:\.\d{1,2})?|\.\d{1,2})$/.test(text) ? Number(text) : 0;
+  }
+  function validName(value) {
+    return Array.from(clean(value)).length <= 150 && /\p{L}/u.test(value) &&
+      !/[\p{Cc}\p{Cf}@<>]/u.test(value) && !value.includes('://') && !/\bwww\./i.test(value) &&
+      !/(?:\d[\s().+-]*){8}/u.test(value) && !/(?:^|\s)(?:14\s*cm(?:\s+pot)?|tubestock)$/i.test(value.trim());
+  }
   const label = p => p.scientificName + (p.commonNames.length ? ' — ' + p.commonNames[0] : '');
   const priceLabel = f => '$' + Number(f.price).toFixed(2) + ' incl. GST';
-  function mount(host, prefix) {
-    if (!host || !plants.length) return;
+  function mount(host, prefix, getItems = () => []) {
+    if (!host || !formats.length) return;
+    const byId = suffix => document.getElementById(prefix + suffix);
+    const adder = host.closest('details.custom');
+    const heading = adder.querySelector('summary'), originalHeading = heading.textContent;
+    const name = byId('Name'), price = byId('Price'), keep = byId('Keep');
+    const fields = byId('PlantFields'), submit = byId('Add');
+    const start = document.createElement('button');
+    start.type = 'button'; start.className = 'chip'; start.id = prefix + 'NewPlant';
+    start.textContent = 'Add a new plant';
+    adder.before(start);
+    const botanical = document.createElement('label');
+    botanical.className = 'field'; botanical.hidden = true;
+    const title = document.createElement('span');
+    title.textContent = 'Botanical name, including cultivar if applicable';
+    const entry = document.createElement('input');
+    entry.id = prefix + 'Botanical'; entry.className = 'small'; entry.autocomplete = 'off';
+    entry.spellcheck = false; entry.placeholder = "e.g. Correa alba 'Star Showers'";
+    botanical.append(title, entry);
+    const visibility = document.createElement('p');
+    visibility.className = 'note'; visibility.hidden = true;
+    visibility.setAttribute('role', 'status');
+    function explain() {
+      visibility.textContent = keep && !keep.checked
+        ? 'This plant is only in the sale. Saving it to the item list publishes it on Plants of Place.'
+        : 'Saving publishes this plant and its price on Plants of Place for enquiries. Enter a positive count in Stock to show it as in stock. Keep contact details out of the botanical name.';
+      submit.textContent = keep && !keep.checked ? 'Add to sale' : 'Save plant';
+    }
+    function mode(active, fresh) {
+      fields.hidden = visibility.hidden = !active;
+      botanical.hidden = !fresh;
+      name.closest('label').hidden = !!fresh;
+      if (keep && !keep.disabled) keep.checked = active;
+      if (active) adder.dataset.plantEntry = 'true';
+      else delete adder.dataset.plantEntry;
+      heading.textContent = active ? 'Plant details' : originalHeading;
+      start.textContent = active ? 'Cancel plant entry' : 'Add a new plant';
+      if (active) explain(); else submit.textContent = 'Add';
+    }
+    if (keep) keep.onchange = () => { if (!visibility.hidden) explain(); };
+    start.onclick = () => {
+      const begin = fields.hidden;
+      adder.open = true; details.open = false;
+      delete name.dataset.scientificName;
+      name.value = entry.value = size.value = price.value = '';
+      mode(begin, begin);
+      (begin ? entry : name).focus();
+    };
     const size = document.getElementById(prefix + 'Size');
     size.replaceChildren(new Option('Choose a size', ''));
     formats.forEach(f => size.append(new Option(f.label + ' · ' + priceLabel(f), f.id)));
@@ -17,7 +84,6 @@
     const details = document.createElement('details');
     details.className = 'plant-picker';
     const summary = document.createElement('summary');
-    summary.textContent = 'Plants of Place · ' + plants.length + ' species';
     const searchLabel = document.createElement('label');
     searchLabel.className = 'field';
     const labelText = document.createElement('span');
@@ -30,8 +96,11 @@
     const results = document.createElement('div'); results.className = 'plant-picker-results';
     const note = document.createElement('p'); note.className = 'note';
     note.textContent = formats.map(f => f.label + ' ' + priceLabel(f) + ', ' + f.fulfilment.toLowerCase()).join(' · ') + '. Check the plant is on hand before recording an in-studio sale.';
-    details.append(summary, searchLabel, count, results, note); host.append(details);
+    details.append(summary, searchLabel, count, results, note);
+    host.append(details, visibility, botanical);
     function render() {
+      const plants = Array.from(species(getItems()).values());
+      summary.textContent = 'Find an existing plant · ' + plants.length + ' species';
       const query = normalise(search.value);
       const matches = plants.filter(p => normalise(p.scientificName + ' ' + p.commonNames.join(' ')).includes(query));
       count.textContent = matches.length + ' matches' + (matches.length > 20 ? ' · showing first 20, keep typing to narrow the list' : '');
@@ -40,27 +109,49 @@
         const button = document.createElement('button'); button.type = 'button'; button.className = 'btn ghost';
         button.textContent = label(p);
         button.addEventListener('click', () => {
-          const name = document.getElementById(prefix + 'Name');
+          mode(true, false);
           name.value = label(p); name.dataset.scientificName = p.scientificName;
-          const keep = document.getElementById(prefix + 'Keep'); if (keep) keep.checked = true;
-          const fields = document.getElementById(prefix + 'PlantFields'); if (fields) fields.hidden = false;
+          size.value = price.value = '';
           details.open = false;
-          const size = document.getElementById(prefix + 'Size'); if (size) size.focus();
+          size.focus();
         });
         results.append(button);
       });
     }
+    name.oninput = () => {
+      if (name.dataset.scientificName && !fieldsFor(prefix).scientificName) {
+        delete name.dataset.scientificName; mode(false, false);
+      }
+    };
     search.addEventListener('input', render); render();
   }
-  function fields(prefix) {
+  function fieldsFor(prefix) {
     const name = document.getElementById(prefix + 'Name');
     const scientificName = name && name.dataset.scientificName;
     if (!scientificName) return {};
     // If staff replace the selected name with an unrelated item, do not carry
     // botanical identity to the new item. Common-name edits retain identity.
     if (name.value !== scientificName && !name.value.startsWith(scientificName + ' — ')) return {};
-    const size = document.getElementById(prefix + 'Size');
-    return { scientificName, plantSize: String(size && size.value || '').trim() };
+    return { scientificName };
   }
-  window.GSPlantPicker = { mount, fields, normalise, formatLabel: id => (formats.find(f => f.id === id) || {}).label || id };
+  function readPlant(prefix, items) {
+    const entry = document.getElementById(prefix + 'Botanical');
+    const fresh = entry && !entry.closest('label').hidden;
+    const selected = fieldsFor(prefix);
+    if (!fresh && !selected.scientificName) return null;
+    if (fresh && !validName(entry.value)) return {error:'Enter a botanical name only, up to 150 characters. Choose the size separately.'};
+    const rawName = fresh ? clean(entry.value) : selected.scientificName;
+    const match = species(items).get(normalise(rawName));
+    const scientificName = match?.scientificName || rawName;
+    const plantSize = document.getElementById(prefix + 'Size').value;
+    const format = formats.find(f => f.id === plantSize);
+    const price = plantPrice(document.getElementById(prefix + 'Price').value);
+    if (!format || !price) return {error:'Choose a plant size and enter a positive price with up to two decimal places.'};
+    const existing = items.find(i => !i.archived && normalise(i.scientificName) === normalise(scientificName)
+      && normalise(i.plantSize) === normalise(plantSize));
+    const display = fresh ? (match ? label(match) : scientificName) : document.getElementById(prefix + 'Name').value.trim();
+    return {name:display + ' · ' + format.label, price, plant:{scientificName, plantSize}, existing};
+  }
+  window.GSPlantPicker = {mount, readPlant, plantPrice, normalise,
+    formatLabel:id => (formats.find(f => f.id === id) || {}).label || id};
 })();

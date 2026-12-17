@@ -10,6 +10,7 @@ const T={stewards:[{email:'michele@gardenerandson.com',name:'Michele',role:'stew
     {day:'2026-10-15',studio:'mont-albert',total:80,day_type:'Steady',source:'notion-steward-logs'},
     {day:'2026-10-16',studio:'mont-albert',total:13,day_type:'Quiet',source:'notion-steward-logs'}]};
 const listeners=[]; const failures = new Set();
+let rejectNextItem=false;
 function from(table){
   const q={_f:[],_op:null,_payload:null,
     select(){q._op='select';return q;}, order(){return q;}, limit(){return q;}, range(from,to){q._range=[from,to];return q;},
@@ -22,6 +23,7 @@ function from(table){
       if (failures.has(table)) return Promise.resolve({data:null,error:{message:'Simulated unavailable table'}});
       const match=()=>{ const rows=T[table].filter(r=>q._f.every(f=>f(r))); return q._range ? rows.slice(q._range[0],q._range[1]+1) : rows; };
       if(q._op==='insert'){
+        if(table==='items' && rejectNextItem){rejectNextItem=false;return Promise.resolve({data:null,error:{code:'23505',message:'Duplicate plant size'}});}
         const rows=Array.isArray(q._payload)?q._payload:[q._payload];
         for(const r of rows){
           const pk = table==='daily_history' ? 'day' : 'id';
@@ -63,7 +65,7 @@ const html=fs.readFileSync(path+'index.html','utf8')
   .replace(/<script src="https:\/\/cdn[^"]*"><\/script>/,'')
   .replace('<script src="config.js"></script>','')
   .replace('<script src="plant-species.js"></script>',()=>'<script>'+fs.readFileSync(path+'plant-species.js','utf8')+'</script>')
-  .replace('<script src="plant-picker.js"></script>',()=>'<script>'+fs.readFileSync(path+'plant-picker.js','utf8')+'</script>')
+  .replace(/<script src="plant-picker\.js(?:\?[^"\s]*)?"><\/script>/,()=>'<script>'+fs.readFileSync(path+'plant-picker.js','utf8')+'</script>')
   .replace(/<script src="backend\.js(?:\?[^"\s]*)?"><\/script>/,'<script>'+fs.readFileSync(path+'backend.js','utf8')+'</script>');
 const dom=new JSDOM(html,{runScripts:'dangerously',pretendToBeVisual:true,url:'https://counter.gardenerandson.com/',beforeParse(w){
   w.GS_CONFIG={SUPABASE_URL:'x',SUPABASE_ANON_KEY:'y',REQUIRE_SIGN_IN:true,STUDIOS:[{id:'mont-albert',name:'Mont Albert',addr:'2 Churchill Street'},{id:'hawthorn',name:'Hawthorn',addr:'140 Auburn Road'}]};
@@ -179,5 +181,63 @@ function selectSize(prefix,size) { const el=d.getElementById(prefix+'Size');el.v
   assert.equal(T.sales.length,1);assert.equal(T.sales[0].total,23.9,'Sale sums saved GST-inclusive prices without adding GST again');
   assert.deepEqual(T.sales[0].lines.map(l=>[l.scientificName,l.plantSize,l.price]),[[scientificName,'14cm',19.5],[qualified,'tubestock',4.4]]);
   assert.equal(T.items[0].stock,undefined,'Untracked stock remains untracked');assert.equal(T.items[1].stock,undefined);
+  // Opening the separate plant form never promotes an existing item draft.
+  d.querySelector('[data-view="stock"]').click();
+  q('#nName').value='Private customer label';
+  q('#nNewPlant').click();
+  assert.equal(q('#nBotanical').value,'');
+  assert.ok(q('#nBotanical').closest('details').open);
+  assert.match(q('#nPlantPicker').textContent,/Plants of Place for enquiries/);
+  assert.match(q('#nPlantPicker').textContent,/positive count/);
+  const fresh="Correa alba 'Winter Glow'";
+  const entry=q('#nBotanical');
+  selectSize('n','14cm');
+  for(const invalid of ['', 'https://example.test','a@example.test','Call 0412 123 456','<b>','Correa 14cm','1','a'.repeat(151)]){
+    entry.value=invalid;q('#nAdd').click();await wait(1);assert.equal(T.items.length,2);
+  }
+  entry.value="  Correa    alba 'Winter Glow'   ";
+  for(const invalid of ['0','-10','1.2.3','9.231','1e2','100000000']){
+    q('#nPrice').value=invalid;q('#nAdd').click();await wait(1);assert.equal(T.items.length,2);
+  }
+  q('#nPrice').value='23.65';
+  listeners.forEach(fn=>fn('items'));await wait(10);
+  assert.equal(q('#nBotanical'),entry,'Realtime changes preserve the plant draft');
+  q('#nAdd').click();q('#nAdd').click();
+  assert.ok(q('#nAdd').disabled && entry.disabled && q('#nNewPlant').disabled);
+  await wait(40);
+  assert.equal(T.items.length,3);
+  assert.equal(T.items[2].scientific_name,fresh);assert.equal(T.items[2].name,fresh+' · 14 cm pot');
+  assert.equal(T.items[2].price,23.65);assert.equal(T.items[2].stock,undefined);
+  assert.ok(q('[data-f="plantSize"]').readOnly);
+  assert.equal(new URL(q('.item-edit a').href).searchParams.get('plant'),fresh);
+  q('#nNewPlant').click();q('#nBotanical').value=fresh.toUpperCase();
+  selectSize('n','14cm');q('#nAdd').click();await wait(10);
+  assert.equal(T.items.length,3,'Case variations reuse the same size');
+  q('#nPlantFind').value='winter glow';q('#nPlantFind').dispatchEvent(new W.Event('input'));
+  assert.equal(q('.plant-picker-results button').textContent,fresh);
+  q('.plant-picker-results button').click();selectSize('n','tubestock');q('#nAdd').click();await wait(30);
+  assert.equal(T.items[3].scientific_name,fresh);assert.equal(T.items[3].plant_size,'tubestock');
+  q('#nName').value="Correa alba";q('#nPrice').value='34';q('#nAdd').click();await wait(30);
+  assert.equal(T.items[4].scientific_name,undefined,'Ordinary stock stays unlinked even with a botanical name');
+
+  d.querySelector('[data-view="sale"]').click();await wait(10);
+  q('#name').value='Kim';q('#name').dispatchEvent(new W.Event('input'));q('#suggest button').click();
+  q('#cNewPlant').click();q('#cBotanical').value='Acacia × Test';selectSize('c','tubestock');
+  assert.equal(q('#cKeep').checked,true);
+  rejectNextItem=true;q('#cAdd').click();await wait(30);
+  assert.equal(T.items.length,5);assert.equal(q('.basket'),null,'Conflict never becomes a sale-only line');
+  assert.match(q('#toast').textContent,/already saved/);assert.equal(q('#cAdd').disabled,false);
+  assert.equal(q('#cBotanical').value,'Acacia × Test');
+  q('#cAdd').click();await wait(40);
+  assert.equal(T.items.length,6);assert.equal(T.items[5].scientific_name,'Acacia × Test');
+  assert.equal(T.items[5].plant_size,'tubestock');assert.equal(T.items[5].price,4.4);
+  q('#cNewPlant').click();q('#cBotanical').value='Hakea example';selectSize('c','14cm');
+  q('#cKeep').click();assert.match(q('#cPlantPicker').textContent,/only in the sale/);
+  q('#cAdd').click();await wait(20);assert.equal(T.items.length,6);
+  q('#next').click();await wait(20);q('[data-m="cash"]').click();await wait(20);q('#finish').click();await wait(50);
+  assert.equal(T.sales[1].lines[0].scientificName,'Acacia × Test');
+  assert.equal(T.sales[1].lines[1].scientificName,undefined);
+  assert.equal(T.sales[1].lines[1].itemId,null);
+  console.log('PASS: new species, canonical cultivars and sizes, real-time draft retention, duplicate races, enquiry wording, editable prices, plain items and sale-only lines.');
   console.log('PASS: 340 species, GST-inclusive format prices and online totals, exact taxonomy/size mapping, positive price required, duplicate reuse, custom-price preservation, no invented stock, sale snapshots.');
 } catch(e) { console.error(e);process.exitCode=1; } finally { dom.window.close(); } })();

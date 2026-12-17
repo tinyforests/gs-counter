@@ -114,8 +114,8 @@ details.custom summary::before{content:"+ ";}
   .basket .amt{min-width:0;overflow-wrap:anywhere}
   .sale-actions .btn{padding-inline:12px}
   #scan{min-width:0}
-  #cPlantFields + .custom-grid{grid-template-columns:minmax(0,1fr) 110px}
-  #cAdd{grid-column:1/-1}
+  .custom .custom-grid{grid-template-columns:minmax(0,1fr) 110px}
+  #cAdd,#nAdd{grid-column:1/-1}
 }
 
 /* payment */
@@ -271,6 +271,8 @@ label.field span,.stats span{font-family:var(--mono);font-size:11px;text-transfo
 
 <style>
   [hidden]{display:none!important}
+  [data-plant-entry] .custom-grid:has(> label[hidden]){grid-template-columns:minmax(0,1fr) auto}
+  [data-plant-entry] .custom-grid:has(> label[hidden]) .btn{grid-column:auto}
   .plant-picker{margin:14px 0;padding:14px 0;border-top:1px solid var(--line)}
   .plant-picker summary{font-family:var(--mono);cursor:pointer;margin-bottom:12px}
   .plant-picker-results{display:grid;gap:6px;max-height:280px;overflow:auto}
@@ -336,7 +338,7 @@ label.field span,.stats span{font-family:var(--mono);font-size:11px;text-transfo
 <script src="config.js"></script>
 <script src="backend.js?v=38674862ea48"></script>
 <script src="plant-species.js"></script>
-<script src="plant-picker.js"></script>
+<script src="plant-picker.js?v=674485ecf250"></script>
 <script src="product-photos.js?v=51a4c9f2633b"></script>
 <script src="reports.js?v=76423e8665e6"></script>
 <script>
@@ -721,7 +723,7 @@ window.addEventListener("error", e => {
     }
     // A half-typed new item has nowhere to be restored from, so hold the
     // repaint instead. Both adders sit above their list, so they get used.
-    const offList = (S.view === "sale" && S.step === 2
+    const offList = $app.querySelector("details[data-plant-entry]") || (S.view === "sale" && S.step === 2
         && ["cName", "cPrice", "cSize", "cPlantFind"].includes(focused))
       || (S.view === "stock" && ["nName", "nPrice", "nSize", "nPlantFind"].includes(focused));
     const typing = (S.studio && S.view === "sale" && (S.step === 1 || S.step === 3))
@@ -1108,6 +1110,41 @@ window.addEventListener("error", e => {
       </details>`;
   }
 
+  function newItemEntry(prefix){
+    const plant = window.GSPlantPicker?.readPlant?.(prefix, S.items);
+    if (plant) return plant;
+    const name = document.getElementById(prefix+"Name").value.trim();
+    const price = parseFloat(document.getElementById(prefix+"Price").value.replace(/[^0-9.]/g,""));
+    if (!name || !(price >= 0)) return {error:"Give it a name and a price."};
+    return {name,price,plant:{}};
+  }
+
+  async function saveNewItem(prefix, entry, sku){
+    const {name, price, plant} = entry;
+    const button = document.getElementById(prefix+"Add");
+    const form = button.closest("details.custom");
+    const controls = plant.scientificName ? [document.getElementById(prefix+"NewPlant"),
+      ...form.querySelectorAll("input:enabled,select:enabled,button:enabled")] : [button];
+    controls.forEach(el => el.disabled = true);
+    const original = button.textContent;
+    button.textContent = "Saving…";
+    try {
+      return await S.db.collection("items").add({name, price, sku, lowAt:0, archived:false, createdAt:Date.now(), ...plant});
+    } catch (e) {
+      if (!plant.scientificName) throw e;
+      const duplicate = e.databaseCode === "23505" || /duplicate|already (exists|used)/i.test(e.message);
+      if (duplicate) {
+        try { await S.db.collection("items").refresh(); } catch (_) {}
+      }
+      toast(duplicate ? "That plant size or tag is already saved. Check Stock before adding it again."
+        : "Couldn't confirm the plant was saved. Check Stock before trying again.");
+      return null;
+    } finally {
+      controls.forEach(el => el.disabled = false);
+      button.textContent = original;
+    }
+  }
+
   function stepItems(){
     const d = S.draft;
     const qtyOf = id => (d.lines.find(l => l.itemId === id) || {}).qty || 0;
@@ -1177,32 +1214,31 @@ window.addEventListener("error", e => {
       };
       if (S.scan) setTimeout(() => { $scan.focus(); $scan.setSelectionRange($scan.value.length, $scan.value.length); }, 20);
     }
-    document.getElementById("cAdd").onclick = async () => {
-      let name = document.getElementById("cName").value.trim();
-      const price = parseFloat(document.getElementById("cPrice").value.replace(/[^0-9.]/g,""));
-      if (!name || !(price >= 0)) { toast("Give it a name and a price."); return; }
-      const plant = window.GSPlantPicker ? window.GSPlantPicker.fields('c') : {};
-      if (plant.scientificName && (!plant.plantSize || !(price > 0))) { toast("Give this plant a pot size and a price above zero."); return; }
-      if (plant.scientificName) {
-        const existing = S.items.find(i => i.scientificName === plant.scientificName
-          && window.GSPlantPicker.normalise(i.plantSize) === window.GSPlantPicker.normalise(plant.plantSize));
-        if (existing) { if (addLine(existing)) toast("Added the existing plant at its saved price."); render(); return; }
-        name += ' · ' + window.GSPlantPicker.formatLabel(plant.plantSize);
-      }
+    const saleAdd = document.getElementById("cAdd");
+    saleAdd.onclick = async () => {
+      if (saleAdd.disabled) return;
+      const entry = newItemEntry("c");
+      if (entry.error) { toast(entry.error); return; }
+      const {name,price,existing,plant} = entry;
+      if (existing) { if (addLine(existing)) toast("Added the existing plant at its saved price."); render(); return; }
       const keep = document.getElementById("cKeep").checked;
       let itemId = null;
-      if (keep && S.db) {
+      if (keep && S.db && S.canWrite) {
         const num = nextNumber();
         try {
-          const ref = await S.db.collection("items").add({ name, price, sku: num, lowAt: 0, archived: false, createdAt: Date.now(), ...plant });
+          const ref = await saveNewItem("c", entry, num);
+          if (!ref) return;
           itemId = ref.id;
           toast(`Saved to the list as ${num} — write ${num} on its tag.`);
         } catch(e){ toast("Couldn't save to the list, but it's in this sale."); }
       }
-      d.lines.push({ itemId, name, price, qty: 1, ...plant });
+      if (plant.scientificName && !saleAdd.isConnected) {
+        toast("Check the saved plant in Stock and add it to the sale."); return;
+      }
+      d.lines.push({itemId,name,price,qty:1,...(itemId ? plant : {})});
       render();
     };
-    if (window.GSPlantPicker) window.GSPlantPicker.mount(document.getElementById('cPlantPicker'), 'c');
+    window.GSPlantPicker?.mount(document.getElementById("cPlantPicker"), "c", () => S.items);
     document.getElementById("back").onclick = () => { S.step = 1; render(); };
     document.getElementById("next").onclick = prepareCheckout;
     mountSaleThumbnails();
@@ -2009,24 +2045,24 @@ window.addEventListener("error", e => {
 
     const $add = document.getElementById("nAdd");
     if ($add) $add.onclick = async () => {
-      let name = document.getElementById("nName").value.trim();
-      const price = parseFloat(document.getElementById("nPrice").value.replace(/[^0-9.]/g,""));
-      if (!name || !(price >= 0)) { toast("Give it a name and a price."); return; }
-      const plant = window.GSPlantPicker ? window.GSPlantPicker.fields('n') : {};
-      if (plant.scientificName && (!plant.plantSize || !(price > 0))) { toast("Give this plant a pot size and a price above zero."); return; }
-      if (plant.scientificName) {
-        const existing = S.items.find(i => i.scientificName === plant.scientificName
-          && window.GSPlantPicker.normalise(i.plantSize) === window.GSPlantPicker.normalise(plant.plantSize));
-        if (existing) { S.editItem = existing.id; S.itemQuery = existing.name; toast("This plant and size are already on the list."); render(); return; }
-        name += ' · ' + window.GSPlantPicker.formatLabel(plant.plantSize);
-      }
+      if ($add.disabled) return;
+      const entry = newItemEntry("n");
+      if (entry.error) { toast(entry.error); return; }
+      const {name,price,existing,plant} = entry;
+      if (existing) { S.editItem = existing.id; S.itemQuery = existing.name; toast("This plant and size are already on the list."); render(); return; }
       const num = nextNumber();
       try {
-        await S.db.collection("items").add({ name, price, sku: num, lowAt: 0, archived: false, createdAt: Date.now(), ...plant });
+        const ref = await saveNewItem("n", entry, num);
+        if (!ref) return;
+        if (plant.scientificName && $add.isConnected) {
+          S.itemQuery = name;
+          S.editItem = ref.id;
+          render();
+        }
         toast(`${name} is ${num} — write ${num} and ${money(price)} on the tag.`);
       } catch(e){ toast("Couldn't add that."); }
     };
-    if (window.GSPlantPicker) window.GSPlantPicker.mount(document.getElementById('nPlantPicker'), 'n');
+    window.GSPlantPicker?.mount(document.getElementById("nPlantPicker"), "n", () => S.items);
 
     if (S.stockMode === "history") {
       const h = document.createElement("div");
@@ -2073,13 +2109,14 @@ window.addEventListener("error", e => {
           <label class="field" style="margin:0"><span>Warn at</span><input class="small" data-f="lowAt" inputmode="numeric" value="${esc(i.lowAt ?? 0)}"></label>
           <label class="field" style="margin:0"><span>On hand</span><input class="small" data-f="onHand" inputmode="decimal" value="${h === null ? "" : h}" placeholder="not counted"></label>
           ${i.scientificName ? `<label class="field" style="margin:0"><span>Scientific name</span><input class="small" value="${esc(i.scientificName)}" readonly></label>
-          <label class="field" style="margin:0"><span>Pot size / plant format</span><input class="small" data-f="plantSize" value="${esc(i.plantSize || '')}"></label>` : ""}
+          <label class="field" style="margin:0"><span>Pot size / plant format</span><input class="small" data-f="plantSize" value="${esc(i.plantSize || '')}" readonly></label>` : ""}
         </div>
         <div class="actions" style="margin-top:14px">
           <button class="btn ghost" data-remove="${esc(i.id)}">Remove item</button>
           <button class="btn" data-save="${esc(i.id)}">Save</button>
         </div>
-        <p class="note">Changing the price only affects sales from now on. Removing hides it from the counter; past sales keep it.</p>
+        <p class="note">Changing the price only affects sales from now on. Removing hides it from Counter and keeps past sales intact.</p>
+        ${i.scientificName && i.plantSize ? `<p class="note"><a style="color:inherit" href="https://plantsofplace.com/catalogue.html?plant=${esc(encodeURIComponent(i.scientificName))}" target="_blank" rel="noopener noreferrer">View on Plants of Place</a> · To add a different size, choose Add a new plant and find this species.</p>` : ""}
         ${S.canWrite ? i.scientificName ? '<section data-plant-photo hidden></section>' : '<section data-product-photo hidden></section>' : ''}
       </div>`;
   }
@@ -2098,10 +2135,10 @@ window.addEventListener("error", e => {
     panel.querySelector("[data-save]").onclick = async () => {
       const name = String(val("name") || "").trim();
       if (!name) { toast("Item needs a name."); return; }
-      const price = parseFloat(String(val("price")).replace(/[^0-9.]/g,""));
+      const price = item?.scientificName && window.GSPlantPicker?.plantPrice
+        ? window.GSPlantPicker.plantPrice(val("price")) : parseFloat(String(val("price")).replace(/[^0-9.]/g,""));
       if (!(price >= 0)) { toast("Price needs to be a number."); return; }
-      const item = S.items.find(x => x.id === id);
-      const plantSize = item && item.scientificName ? String(val('plantSize') || '').trim() : '';
+      const plantSize = item?.plantSize;
       if (item && item.scientificName && (!(price > 0) || !plantSize)) { toast("Give this plant a pot size and a price above zero."); return; }
       const lowAt = parseFloat(String(val("lowAt")).replace(/[^0-9.]/g,"")) || 0;
 
@@ -2112,7 +2149,6 @@ window.addEventListener("error", e => {
       }
 
       const patch = { name, price, lowAt, sku: sku || null };
-      if (item && item.scientificName) patch.plantSize = plantSize;
       const raw = String(val("onHand") || "").trim();
       const was = panel.dataset.countBaseline === "" ? null : Number(panel.dataset.countBaseline);
       if (raw !== "") {
