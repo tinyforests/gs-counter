@@ -318,7 +318,8 @@
     const path = `${hero ? change.categoryId : plant ? change.speciesId : itemId}/${change.operationId}.${extension}`;
     const url = `${CFG.SUPABASE_URL.replace(/\/$/,"")}/storage/v1/object/public/${bucket}/${path}`;
     const targetMatches = hero ? row?.category === itemId && row.category_id === change.categoryId
-      : plant ? row?.species === itemId && row.species_id === change.speciesId : row?.item_id === itemId;
+      : row?.item_id === itemId && (!plant || (row.species_id === change.speciesId
+        && row.species === change.species && row.plant_size === change.plantSize));
     if (!targetMatches || (hero && (!validHeroUrl(row.current_image_url,change.categoryId)
         || (row.status==="published" && row.product_published && !row.current_image_url)))
       || row.operation_id !== change.operationId || row.bucket !== bucket
@@ -335,31 +336,33 @@
 
   // The RPC may return rows in any order. A missing or malformed row must
   // never make an existing product look as though it needs a new photograph.
-  function validPhotoKey(id,plant){
-    return typeof id==="string" && (plant ? !!id.trim() && id===id.trim() && id.length<=300 : photoUuid.test(id));
+  function validPlantPair(species,size){
+    return typeof species==="string" && !!species.trim() && species===species.trim()
+      && species.length<=300 && (size==="14cm" || size==="tubestock");
   }
   async function getPhotos(itemIds,plant){
-    if(!Array.isArray(itemIds) || itemIds.some(id=>!validPhotoKey(id,plant))){
+    if(!Array.isArray(itemIds) || itemIds.some(id=>typeof id!=="string" || !photoUuid.test(id))){
       throw photoError("Invalid product selection.");
     }
     const ids=[...new Set(itemIds)], photos=new Map();
     for(let start=0;start<ids.length;start+=200){
       const batch=ids.slice(start,start+200), pending=new Set(batch);
-      const rows=plant ? await photoRpc("store_get_plant_photos",{p_species:batch})
-        : await photoRpc("store_get_product_photos",{p_item_ids:batch});
+      const rows=await photoRpc(plant ? "store_get_plant_size_photos" : "store_get_product_photos",{p_item_ids:batch});
       const invalid=()=>photoError("Photo details could not be verified. Try again.");
       if(!Array.isArray(rows) || rows.length!==batch.length)throw invalid();
       for(const row of rows){
-        const id=plant ? row?.species : row?.item_id;
+        const id=row?.item_id;
         if(!pending.delete(id) || typeof row.eligible!=="boolean" || typeof row.published!=="boolean")throw invalid();
         // Main-only responses from the previous deployment are still readable.
         const legacy=!plant && row.image_url_2===undefined && row.image_url_3===undefined;
         const imageUrls=[row.image_url,legacy?null:row.image_url_2,legacy?null:row.image_url_3];
         if(imageUrls.some(url=>url!==null && typeof url!=="string"))throw invalid();
-        // A hidden taxon retains its UUID. An unknown name has no UUID.
-        if(plant && ((row.species_id===null ? row.eligible || row.published : !photoUuid.test(row.species_id))
-          || imageUrls.some((url,index)=>url!==null && (!url || (index>0 && !imageUrls[index-1])))))throw invalid();
-        const identity=plant ? {species:id,speciesId:row.species_id} : {itemId:id};
+        // The gallery UUID belongs to exactly one plant size. Hidden rows
+        // can retain this identity. Unknown item IDs have no gallery.
+        if(plant && ((row.species_id===null ? row.eligible || row.published || row.species!==null || row.plant_size!==null
+          : !photoUuid.test(row.species_id) || !validPlantPair(row.species,row.plant_size))
+          || imageUrls.some((url,index)=>url!==null && (!row.eligible || !row.published || !url || (index>0 && !imageUrls[index-1])))))throw invalid();
+        const identity=plant ? {itemId:id,species:row.species,plantSize:row.plant_size,speciesId:row.species_id} : {itemId:id};
         photos.set(id,{...identity,eligible:row.eligible,published:row.published,
           imageUrl:imageUrls[0] || null,imageUrls:imageUrls.map(url=>url || null)});
       }
@@ -373,14 +376,17 @@
     const index=new Map();
     const invalid=()=>photoError("Could not verify stock photos.");
     function add(id,urls){
-      if(!validPhotoKey(id,kind==="plant") || index.has(id) || !Array.isArray(urls) || urls.length>3
+      if((kind==="shop" && (typeof id!=="string" || !photoUuid.test(id))) || index.has(id) || !Array.isArray(urls) || urls.length>3
           || urls.some((url,i)=>url!==null && (typeof url!=="string" || !url || (i>0 && !urls[i-1]))))throw invalid();
       index.set(id,urls.filter(Boolean));
     }
     if(kind==="plant"){
-      const rows=await photoRpc("plant_species_gallery",{});
+      const rows=await photoRpc("plant_size_gallery",{});
       if(!Array.isArray(rows))throw invalid();
-      for(const row of rows)add(row.scientific_name,row.image_urls);
+      for(const row of rows){
+        if(!validPlantPair(row?.scientific_name,row?.plant_size))throw invalid();
+        add(JSON.stringify([row.scientific_name,row.plant_size]),row.image_urls);
+      }
     }else if(kind==="shop"){
       const size=500;
       for(let start=0;;){
@@ -424,16 +430,17 @@
         || blob?.type!=="image/jpeg" || !validHeroUrl(change.expectedImageUrl,change.categoryId))){
       throw photoError("Invalid homepage photo. Check the slide and choose a JPEG.");
     }
-    if((!hero && !validPhotoKey(itemId,plant)) || (plant && (!photoUuid.test(change.speciesId) || blob?.type!=="image/jpeg"))
+    if((!hero && (typeof itemId!=="string" || !photoUuid.test(itemId))) || (plant && (!photoUuid.test(change.speciesId)
+      || !validPlantPair(change.species,change.plantSize) || blob?.type!=="image/jpeg"))
       || !photoUuid.test(change?.operationId || "") || !blob
       || !photoExtensions[blob.type] || !(blob.size>0 && blob.size<=5*1024*1024)){
       throw photoError(plant ? "Invalid plant photo. Choose a JPEG under 5 MB." : "Invalid photo. Choose a JPEG, PNG or WebP under 5 MB.");
     }
     const args={p_operation_id:change.operationId,p_expected_image_url:change.expectedImageUrl || null,
       p_content_type:blob.type,p_size_bytes:blob.size};
-    const prepare=hero ? "store_prepare_hero_photo" : plant ? "store_prepare_plant_photo"
+    const prepare=hero ? "store_prepare_hero_photo" : plant ? "store_prepare_plant_size_photo"
       : slot===1 ? "store_prepare_product_photo" : "store_prepare_gallery_photo";
-    args[hero ? "p_category" : plant ? "p_species" : "p_item_id"]=itemId;
+    args[hero ? "p_category" : "p_item_id"]=itemId;
     if(plant || slot!==1)args.p_slot=slot;
     onProgress("preparing");
     let intent=photoIntent(await photoRpc(prepare,args),itemId,change,kind);
@@ -458,7 +465,7 @@
       if(intent.status!=="published")throw photoError("Photo publication could not be confirmed. Retry this photo.");
     }
     const identity=hero ? {category:itemId,categoryId:change.categoryId}
-      : plant ? {species:itemId,speciesId:change.speciesId} : {itemId};
+      : plant ? {itemId,species:change.species,plantSize:change.plantSize,speciesId:change.speciesId} : {itemId};
     return {...identity,slot,eligible:true,imageUrl:intent.current_image_url,published:intent.product_published===true,
       superseded:intent.current_image_url!==intent.image_url};
   }
@@ -651,9 +658,9 @@
     getStoreProductPhotos: ids=>getPhotos(ids,false),
     async getStoreProductPhoto(itemId){return (await getPhotos([itemId],false))[0];},
     publishStoreProductPhoto: (id,change,progress)=>publishPhoto(id,change,progress,"product"),
-    getPlantPhotos: names=>getPhotos(names,true),
-    async getPlantPhoto(species){return (await getPhotos([species],true))[0];},
-    publishPlantPhoto: (species,change,progress)=>publishPhoto(species,change,progress,"plant"),
+    getPlantPhotos: ids=>getPhotos(ids,true),
+    async getPlantPhoto(id){return (await getPhotos([id],true))[0];},
+    publishPlantPhoto: (id,change,progress)=>publishPhoto(id,change,progress,"plant"),
     getHeroPhoto,
     publishHeroPhoto: (category,change,progress)=>publishPhoto(category,change,progress,"hero"),
     canEditHeroContent, getHeroContent, publishHeroContent,

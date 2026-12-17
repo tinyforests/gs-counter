@@ -11,10 +11,11 @@ const origin='https://sale-preview.supabase.co';
 const species='Acacia longifolia var. sophorae';
 const uid=n=>'11111111-0000-4000-8000-00000000000'+n;
 const plant=origin+'/storage/v1/object/public/plant-species-photos/'+uid(5)+'/'+uid(6)+'.jpg';
+const tube=origin+'/storage/v1/object/public/plant-species-photos/'+uid(7)+'/'+uid(8)+'.jpg';
 const cover='https://shop.gardenerandson.com/assets/book.jpg';
 const item=(n,name,price,plantSize)=>({id:uid(n),name,sku:String(5119+n),stock:{hawthorn:5},price,
   ...(plantSize?{scientificName:species,plantSize}:{})});
-const items=[item(1,'Garden book',22),item(2,species+' · 14 cm',19.5,'14cm'),item(3,species+' · Tube',12,'tube'),
+const items=[item(1,'Garden book',22),item(2,species+' · 14 cm',19.5,'14cm'),item(3,species+' · Tube',12,'tubestock'),
   item(4,'No cover',8),item(5,'Unlisted',15),item(6,'Unsafe cover',10)];
 const card=n=>'.item[data-id="'+uid(n)+'"]';
 
@@ -35,10 +36,11 @@ async function fixture({resume=false,offline=false}={}){
       }};
     },
     async rpc(name){
-      assert.equal(name,'plant_species_gallery');
+      assert.equal(name,'plant_size_gallery');
       calls.plant++;await wait;
       if(offline)throw Error('offline');
-      return {data:[{scientific_name:species,image_urls:[plant,plant]}]};
+      return {data:[{scientific_name:species,plant_size:'14cm',image_urls:[plant]},
+        {scientific_name:species,plant_size:'tubestock',image_urls:[tube]}]};
     }
   };
   const db={
@@ -52,6 +54,7 @@ async function fixture({resume=false,offline=false}={}){
     },
     async getCheckout(id){return {id,status:'prepared',payload:{customerName:'Test',lines:[
       {itemId:uid(2),name:'Older plant label',qty:1,price:19.5},
+      {itemId:uid(3),name:'Older tube label',qty:1,price:12,scientificName:species},
       {itemId:uid(1),name:'Older book label',qty:1,price:22},
       {itemId:null,name:'Garden book',qty:1,price:3,manual:true}]}}},
     async prepareCheckout(id,payload){saved.hold=structuredClone(payload);return {status:'prepared'}},
@@ -91,7 +94,7 @@ async function fixture({resume=false,offline=false}={}){
       type('#scan','Acacia');const scan=q('#scan');scan.setSelectionRange(2,2);
       b.resolvePhotos();await b.settle();
       assert.equal(w.document.activeElement,scan);assert.equal(scan.selectionStart,2);
-      assert.deepEqual(qa('.item img').map(img=>img.src),[plant,plant]);
+      assert.deepEqual(qa('.item img').map(img=>img.src),[plant,tube]);
       assert(!q('[data-count]'));assert.equal(q('.item img').loading,'lazy');
       click(card(2)+' img');click('[data-inc]');click('[data-inc]');click('[data-dec]');
       assert.equal(q(card(2)+' .left').textContent,'3 left');
@@ -131,7 +134,7 @@ async function fixture({resume=false,offline=false}={}){
       const note=b.q('#note');b.type('#note','Retained');
       b.stock();await b.settle();
       assert.equal(b.w.document.activeElement,note);assert.equal(note.value,'Retained');
-      assert.deepEqual(b.qa('.summary img').map(img=>img.src),[plant,cover]);
+      assert.deepEqual(b.qa('.summary img').map(img=>img.src),[plant,tube,cover]);
       assert.match(b.q('.summary').textContent,/Older plant label/);
       assert.deepEqual(b.calls,{plant:1,shop:1});
     }finally{b.close()}

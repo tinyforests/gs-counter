@@ -28,7 +28,7 @@ async function fixture(options={}){
     auth:{getSession:async()=>({data:{session:{user:{id:'steward',email:'steward@example.test'}}}}),onAuthStateChange(){}},
     async rpc(name,args){
       calls.push({name,args:structuredClone(args)});
-      if(name==='plant_species_gallery')return {data:options.plants};
+      if(name==='plant_size_gallery')return {data:options.plants};
       if(name==='store_get_product_photos')return {data:options.metadata?options.metadata(args.p_item_ids):[{item_id:itemId,image_url:null,published:true,eligible:true}],error:null};
       if(options.denied)return {error:{message:'Permission denied'},status:403};
       if(options.ineligible)return {error:{code:'22023',message:'This item has not been added to the store'},status:400};
@@ -143,21 +143,27 @@ async function fixture(options={}){
       {item_id:operationId,image_url:null,image_url_2:null,image_url_3:null}];
     const offsets=[];
     const f=await fixture({covers:start=>{offsets.push(start);return {data:rows.slice(start,start+1),count:2}},
-      plants:[{scientific_name:'Acacia acinacea',image_urls:['one.jpg','two.jpg']}]});
+      plants:[{scientific_name:'Acacia acinacea',plant_size:'14cm',image_urls:['one.jpg','two.jpg']},
+        {scientific_name:'Acacia acinacea',plant_size:'tubestock',image_urls:['tube.jpg']}]});
     const shop=await f.db.getStockPhotoIndex('shop');
     assert.deepEqual(offsets,[0,1],'The API can cap a page below the requested size');
     assert.deepEqual([...shop.get(itemId)],['assets/book.jpg','assets/back.jpg']);
     assert.deepEqual([...shop.get(operationId)],[]);
     const plants=await f.db.getStockPhotoIndex('plant');
-    assert.deepEqual([...plants.get('Acacia acinacea')],['one.jpg','two.jpg']);
-    assert.deepEqual(f.calls,[{name:'plant_species_gallery',args:{}}]);
+    assert.deepEqual([...plants.get(JSON.stringify(['Acacia acinacea','14cm']))],['one.jpg','two.jpg']);
+    assert.deepEqual([...plants.get(JSON.stringify(['Acacia acinacea','tubestock']))],['tube.jpg']);
+    assert.deepEqual(f.calls,[{name:'plant_size_gallery',args:{}}]);
     assert.equal(f.uploads.length,0);
     f.dom.window.close();
     for(const second of [{data:[],count:2},{data:[rows[0]],count:2},{error:{message:'unavailable'}}]){
-      const g=await fixture({covers:start=>start?second:{data:[rows[0]],count:2},plants:[{scientific_name:'Acacia',image_urls:[null,'bad']}]});
+      const g=await fixture({covers:start=>start?second:{data:[rows[0]],count:2},plants:[{scientific_name:'Acacia',plant_size:'14cm',image_urls:[null,'bad']}]});
       await assert.rejects(()=>g.db.getStockPhotoIndex('shop'));
       await assert.rejects(()=>g.db.getStockPhotoIndex('plant'));
       g.dom.window.close();
+    }
+    const row={scientific_name:'Acacia',plant_size:'14cm',image_urls:['one.jpg']};
+    for(const plants of [[row,row],[{...row,plant_size:undefined}],[{...row,plant_size:'unsupported'}]]){
+      const g=await fixture({plants});await assert.rejects(()=>g.db.getStockPhotoIndex('plant'));g.dom.window.close();
     }
   }
   console.log('PASS photo transport: immutable uploads, stable retries, permission and conflict handling, per-slot intent validation, three-position galleries, published stock thumbnails and complete batched metadata.');

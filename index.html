@@ -334,10 +334,10 @@ label.field span,.stats span{font-family:var(--mono);font-size:11px;text-transfo
 </style>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
 <script src="config.js"></script>
-<script src="backend.js?v=bd47d193cddd"></script>
+<script src="backend.js?v=5fbbbdbea9d9"></script>
 <script src="plant-species.js"></script>
 <script src="plant-picker.js"></script>
-<script src="product-photos.js?v=ae12b945a6aa"></script>
+<script src="product-photos.js?v=51a4c9f2633b"></script>
 <script src="reports.js?v=76423e8665e6"></script>
 <script>
 window.addEventListener("error", e => {
@@ -1026,8 +1026,10 @@ window.addEventListener("error", e => {
     return S.items.filter(i => (i.name||"").toLowerCase().includes(q) || (i.sku||"").toLowerCase().includes(q));
   }
   function saleLineThumbnail(line){
-    const scientificName = line.scientificName || (line.itemId && S.items.find(i => i.id === line.itemId)?.scientificName);
-    return scientificName || line.itemId ? stockThumbnail({ id:line.itemId, scientificName }) : '';
+    if (!line.itemId) return '';
+    const item = S.items.find(i => i.id === line.itemId);
+    return stockThumbnail({ id:line.itemId, scientificName:line.scientificName || item?.scientificName,
+      plantSize:line.plantSize || item?.plantSize });
   }
   function mountSaleThumbnails(){
     window.GSProductPhotos?.mountThumbnails?.($app, S.db, null, { decorative:true });
@@ -1036,11 +1038,11 @@ window.addEventListener("error", e => {
   // Resolve their plant covers in place without touching the payment or note.
   function refreshPaymentThumbnails(){
     let changed = false;
-    for (const node of $app.querySelectorAll('.payment-item [data-thumb="shop"]')) {
-      const name = S.items.find(i => i.id === node.dataset.key)?.scientificName;
-      if (!name) continue;
+    for (const node of $app.querySelectorAll('.payment-item [data-thumb]:not([data-plant-key])')) {
+      const item = S.items.find(i => i.id === node.dataset.key);
+      if (!item?.scientificName || !item.plantSize) continue;
       node.dataset.thumb = 'plant';
-      node.dataset.key = name;
+      node.dataset.plantKey = JSON.stringify([item.scientificName, item.plantSize]);
       changed = true;
     }
     if (changed) mountSaleThumbnails();
@@ -1523,33 +1525,30 @@ window.addEventListener("error", e => {
   function photoCandidates(){
     return S.items.filter(i => !i.archived && !i.scientificName && !i.plantSize && onHand(i) > 0);
   }
-  // The full Plants of Place list is independent of stock and pot sizes.
-  // Exact scientific names are keys. Common names and tags only aid search.
+  // Each size is an independent item, even with zero or unrecorded stock.
   function plantPhotoCandidates(){
-    const species = new Map();
-    for (const plant of window.GS_PLANT_SPECIES?.plants || []) {
-      const name = plant.scientificName;
-      species.set(name, {id:name, name, scientificName:name, common:(plant.commonNames || []).join(', '), tags:[]});
-    }
-    for (const item of S.items) {
-      const plant = species.get(item.scientificName);
-      if (plant) plant.tags.push(item.sku, item.name, item.plantSize);
-    }
-    return Array.from(species.values());
+    const aliases = new Map((window.GS_PLANT_SPECIES?.plants || []).map(p => [p.scientificName, (p.commonNames || []).join(', ')]));
+    return S.items.filter(i => !i.archived && i.scientificName && i.plantSize).map(i => ({
+      ...i, name:i.scientificName + ' · ' + (window.GSPlantPicker?.formatLabel(i.plantSize) || i.plantSize),
+      common:aliases.get(i.scientificName), tags:[i.name],
+    }));
   }
   function checkPhotos(items,plant){
     const ids = items.map(i => i.id);
-    const key = JSON.stringify([S.studio, plant, ids]);
+    const key = JSON.stringify([S.studio, plant, plant ? items.map(i => [i.id,i.scientificName,i.plantSize]) : ids]);
     if (photoQueue?.key === key) return;
     S.editItem = null;
     const request = photoQueue = { key, plant, rows:null, failed:false, published:new Set() };
-    if (plant && !ids.length) { request.failed = true; return; }
     if (!ids.length) { request.rows = new Map(); return; }
     (async () => {
       try {
         const rows = await (plant ? S.db.getPlantPhotos(ids) : S.db.getStoreProductPhotos(ids));
-        const map = new Map(rows.map(row => [plant ? row.species : row.itemId, row]));
+        const map = new Map(rows.map(row => [row.itemId, row]));
         if (map.size !== ids.length || !ids.every(id => map.has(id))) throw new Error('Incomplete photo list');
+        if (plant && items.some(i => {
+          const row = map.get(i.id);
+          return row.eligible && (row.species !== i.scientificName || row.plantSize !== i.plantSize);
+        })) throw new Error('Plant size changed');
         request.rows = map;
       } catch { request.failed = true; }
       if (photoQueue === request && S.view === 'stock' && photoFilter(S.stockFilter)) safeRender();
@@ -1562,7 +1561,8 @@ window.addEventListener("error", e => {
   function stockThumbnail(i){
     if (!S.db?.getStockPhotoIndex || !window.GSProductPhotos?.mountThumbnails) return '';
     const kind = i.scientificName ? 'plant' : 'shop';
-    return `<span role="img" class="stock-thumb" data-thumb="${kind}" data-key="${esc(i.scientificName || i.id)}"></span>`;
+    const pair = i.scientificName && i.plantSize ? ` data-plant-key="${esc(JSON.stringify([i.scientificName,i.plantSize]))}"` : '';
+    return `<span role="img" class="stock-thumb" data-thumb="${kind}" data-key="${esc(i.id)}"${pair}></span>`;
   }
   function photoQueueRow(i,plant){
     const open = S.editItem === i.id;
@@ -1570,7 +1570,7 @@ window.addEventListener("error", e => {
     const meta = photoQueue.rows.get(i.id);
     const action = open ? 'Close' : plant && meta.imageUrl ? 'Edit photos' : 'Add image';
     const detail = plant
-      ? (i.common ? esc(i.common) + ' · ' : '') + '<span data-plant-photo-count>' + plantPhotoCount(meta) + '</span>'
+      ? (i.sku ? esc(i.sku) + ' · ' : '') + (i.common ? esc(i.common) + ' · ' : '') + '<span data-plant-photo-count>' + plantPhotoCount(meta) + '</span>'
       : (i.sku ? esc(i.sku) + ' · ' : '') + onHand(i) + ' on hand';
     return `<div class="photo-queue-row">
       <button class="photo-item" data-open="${id}" aria-expanded="${open}">${stockThumbnail(i)}
@@ -1578,12 +1578,11 @@ window.addEventListener("error", e => {
       </button>
       <button class="btn ghost" data-open="${id}" aria-label="${open?'Close photos':action} for ${esc(i.name)}">${action}</button>
     </div>${open ? `<div class="photo-queue-editor"><section ${plant?'data-plant-photo':'data-product-photo'} hidden></section>
-      <button class="btn text" data-open="${id}">Done with this ${plant?'species':'item'}</button></div>` : ''}`;
+      <button class="btn text" data-open="${id}">Done with this ${plant?'size':'item'}</button></div>` : ''}`;
   }
   function photoPublished(event){
     const plant = event.type === 'gs-plant-photo-published';
-    const { itemId, species, slot, imageUrl } = event.detail || {};
-    const id = plant ? species : itemId;
+    const { itemId:id, slot, imageUrl } = event.detail || {};
     if (plant !== photoQueue?.plant || !imageUrl || ![1,2,3].includes(slot)) return;
     if (slot === 1) photoQueue.published.add(id);
     if (S.view !== 'stock' || !photoFilter(S.stockFilter) || !photoQueue.rows?.has(id)) return;
@@ -1843,13 +1842,13 @@ window.addEventListener("error", e => {
     const units = tracked.reduce((a,i) => a + onHand(i), 0);
     const lastCount = S.moves.find(m => m.type === "stocktake" && m.studio === S.studio);
 
-    const allSpecies = S.stockFilter === 'plantPhotos';
+    const allSizes = S.stockFilter === 'plantPhotos';
     const photoItems = plantPhotos ? plantPhotoCandidates() : photoMode ? photoCandidates() : [];
     if (photoMode) checkPhotos(photoItems,plantPhotos);
     const missing = photoItems.filter(needsPhoto);
     const candidates = photoMode ? photoItems.filter(i => {
       const meta = photoQueue.rows?.get(i.id);
-      return meta?.published && meta.eligible && (allSpecies || S.editItem === i.id || needsPhoto(i));
+      return meta?.published && meta.eligible && (allSizes || S.editItem === i.id || needsPhoto(i));
     })
       : S.stockFilter === "plants" ? plants : S.items;
     const aliases = new Map(((window.GS_PLANT_SPECIES || {}).plants || []).map(p =>
@@ -1860,15 +1859,15 @@ window.addEventListener("error", e => {
       : candidates;
     const noMatch = !!q && !shown.length;
     const photoLabel = plantPhotos ? 'plant photos' : 'shop photos';
-    const photoEmpty = allSpecies ? 'No matching species.' : q && missing.length ? 'No matching items need a photo.'
-      : plantPhotos ? 'Every species has a studio photo.' : 'Every in-stock shop product has a photo.';
+    const photoEmpty = allSizes ? 'No matching plant sizes.' : q && missing.length ? 'No matching items need a photo.'
+      : plantPhotos ? 'No plant sizes need a studio photo.' : 'Every in-stock shop product has a photo.';
 
     $app.innerHTML = stockHeader + `
       ${S.canWrite && (S.stockFilter === 'plants' || plantPhotos) ? `<div role="group" aria-label="Plants of Place photos">
         <p class="note" style="margin-bottom:6px">Plants of Place photos</p>
         <div class="filters">
           <button class="chip" data-stock-filter="plantNeedsPhoto" aria-pressed="${S.stockFilter === 'plantNeedsPhoto'}">Needs photo</button>
-          <button class="chip" data-stock-filter="plantPhotos" aria-pressed="${allSpecies}">All species</button>
+          <button class="chip" data-stock-filter="plantPhotos" aria-pressed="${allSizes}">All sizes</button>
           ${plantPhotos?'<button class="chip" data-stock-filter="plants">Back to stock</button>':''}
         </div>
       </div>` : ''}
@@ -1888,13 +1887,13 @@ window.addEventListener("error", e => {
 
       ${S.stockFilter === 'plants' ? '<p class="note">Plant prices include GST. “Not counted” means an on-hand quantity has not been recorded.</p>' : ''}
       <div class="scanbar" style="margin-top:14px">
-        <input id="itemFind" aria-label="${plantPhotos?'Find a species':'Find stock'}" placeholder="${photoMode && !plantPhotos?'Find by product name or number':'Find by plant, common name or number'}" value="${esc(S.itemQuery)}" autocomplete="off">
+        <input id="itemFind" aria-label="${plantPhotos?'Find a plant or size':'Find stock'}" placeholder="${plantPhotos?'Plant, size or tag number':photoMode?'Find by product name or number':'Find by plant, common name or number'}" value="${esc(S.itemQuery)}" autocomplete="off">
       </div>
       ${photoMode ? `<div class="photo-queue-header">
         <p class="note" id="photoQueueCount" role="status">${photoQueue.failed ? 'Couldn’t load ' + photoLabel + '. Please try again.' : !photoQueue.rows ? 'Checking ' + photoLabel + '…' : photoCountText(missing.length)}</p>
         <button class="btn text" id="reloadPhotos" ${!photoQueue.rows && !photoQueue.failed?'disabled':''}>${photoQueue.failed?'Retry':'Refresh list'}</button>
       </div>
-      <p class="note">${plantPhotos ? 'Up to three photos per species, shared across every pot size. Includes plants with no stock recorded.'
+      <p class="note">${plantPhotos ? 'Add up to three photos for each pot size. Check the size and tag before publishing. Includes plants with no stock recorded.'
         : 'Published shop items with stock on hand and no main photo. Add up to three shots before closing the item.'}</p>
       ${!photoQueue.rows ? '' : shown.length ? shown.map(i => photoQueueRow(i,plantPhotos)).join('') : `<div class="empty">${photoEmpty}</div>`}`
       : `<div class="stock-picture-summary"><p class="note">${shown.length} of ${S.items.length} item${S.items.length===1?"":"s"}</p>
@@ -1952,7 +1951,7 @@ window.addEventListener("error", e => {
       document.getElementById('reloadPhotos').onclick = () => { photoQueue = null; S.editItem = null; render(); };
       const host = $app.querySelector(plantPhotos ? '[data-plant-photo]' : '[data-product-photo]');
       if (host && window.GSProductPhotos) window.GSProductPhotos.mount(host, {
-        ...(plantPhotos ? {species:S.editItem} : {item:shown.find(i => i.id === S.editItem)}),
+        item:shown.find(i => i.id === S.editItem),
         canWrite: S.canWrite, db: S.db,
       });
       return;
@@ -2055,12 +2054,8 @@ window.addEventListener("error", e => {
     const val = f => (panel.querySelector(`[data-f="${f}"]`) || {}).value;
     const item = S.items.find(row => row.id === id);
     if (item && !item.archived && S.canWrite && window.GSProductPhotos) {
-      // A pot size has its own price and count, but shares its species gallery.
-      const species = item.scientificName;
-      const host = panel.querySelector(species ? '[data-plant-photo]' : '[data-product-photo]');
-      window.GSProductPhotos.mount(host, {
-        ...(species ? {species} : {item}), canWrite: S.canWrite, db: S.db,
-      });
+      const host = panel.querySelector(item.scientificName ? '[data-plant-photo]' : '[data-product-photo]');
+      window.GSProductPhotos.mount(host, { item, canWrite:S.canWrite, db:S.db });
     }
 
     panel.querySelector("[data-save]").onclick = async () => {

@@ -8,7 +8,7 @@ of photos in the gallery. A dash means the item is not listed online. An
 exclamation mark means Counter could not display the preview.
 
 Tap the thumbnail or item name to open the editor. Publishing updates the
-thumbnail for every matching pot size. Botanical reference illustrations
+thumbnail for that item and pot size only. Botanical reference illustrations
 stay on Plants of Place and do not count as studio photos. Use **Refresh
 photos** to see changes made on another device without closing the editor.
 
@@ -16,7 +16,7 @@ photos** to see changes made on another device without closing the editor.
 
 The same main photo appears beside each pictured item in the item list,
 basket and payment summary. Tap the photo or name in the list to add the
-item. Check the tag and pot size, as several sizes may share a photo.
+item. Check the tag and pot size before adding a plant to the basket.
 Items without a photo remain available by name and tag.
 
 ## Shop homepage
@@ -69,38 +69,37 @@ revision and eight text and colour values. Run
 
 ## Plants of Place
 
-In **Stock → Plants**, tap a plant’s name. Under **Plants of Place photos**,
+In **Stock → Plants**, tap the plant with the right pot size and tag.
+Under **Plants of Place photos**, check the scientific name and size, then
 tap **Add image** to choose a file or **Take photo** to use the camera.
 Review the preview, then tap **Publish photo**. This works from any pot size
 in **All items** too. You can publish a photo without saving a stock change.
 
-Go to **Stock → Plants → Needs photo** to find species without a studio photo.
-The list includes all 340 current plant species regardless of stock. A botanical
-reference on the website does not count as a studio photo. Check the full
-scientific name, especially when species share the same common name.
+Go to **Stock → Plants → Needs photo** to find individual sizes without
+a studio photo. This includes plants with zero or unrecorded stock.
+Search by tag, plant name, common name or pot size. A botanical reference
+on the website does not count as a studio photo.
 
-Choose **Add image**, take or select an image and review it before publishing.
-The first published photo becomes the cover for every pot size. The editor stays
-open for **Photo 2** and **Photo 3**. Use **All species** to add another view
-or replace one later. Existing references and credits remain available as a
-fallback whenever no studio photo can be displayed. The next page load picks up
-published changes. The public site never displays unpublished operations.
+Each size gets up to three photos. The first is the cover for that size.
+Adding a photo of a **14 cm pot** leaves **Tubestock** unchanged, even for
+the same plant. The editor stays open for **Photo 2** and **Photo 3**.
+Use **All sizes** to add another view or replace one later. Published changes
+appear when the catalogue next loads.
 
-Apply `supabase/migrations/20261216234101_plant_species_photos.sql` after the
-shop photo migrations. It uses the existing authorised steward check and
-configured origin. The exact scientific name in the FMEG list identifies the
-gallery independently of Counter item tags and sizes. When adding a taxon,
-update the authoritative species list, Plants of Place and
-`private.plant_photo_species` together. Check names before changing any link.
+Apply `supabase/migrations/20261216234101_plant_species_photos.sql` after
+the shop photo migrations, followed by
+`supabase/migrations/20261217014713_plant_size_photos.sql`. Each gallery is
+bound to an active Counter item ID, exact FMEG scientific name and format
+(`tubestock` or `14cm`). When adding a taxon or replacing a stock record,
+check the corresponding Plants of Place offer and update the binding in
+`private.plant_photo_species`. Editing a tag does not move photos.
 
-Counter reads `store_get_plant_photos`, reserves an immutable JPEG path with
-`store_prepare_plant_photo`, then calls `store_publish_plant_photo` with
+Counter reads `store_get_plant_size_photos` by item ID, reserves an immutable
+JPEG path with `store_prepare_plant_size_photo`, then calls `store_publish_plant_photo` with
 the same operation ID after upload to `plant-species-photos`. The public
-`plant_species_gallery()` function returns only the scientific name and
+`plant_size_gallery()` function returns only the scientific name, format and
 ordered image URLs of published galleries with at least one image. As with
 shop photos, uploaded objects have public URLs, including superseded images.
-The staging readiness test `supabase/tests/plant_species_photos_readiness.sql`
-checks the RPCs and rolls back without writing any image bytes.
 
 ## Gardener & Son shop
 

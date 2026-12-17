@@ -68,12 +68,13 @@
     }
   }
 
-  // Cache per Stock or Sale visit. Group identical species across pot sizes.
-  // Patch only thumbnails so delayed reads never rebuild a form.
+  // Cache per Stock or Sale visit. The staff editor identifies each item by
+  // UUID. Public plant covers are indexed by exact species and size instead.
   let stock = null;
   function resetThumbnails() { stock = null; }
   function paintGroup(group, id) {
-    const urls = group.edits.has(id) ? group.edits.get(id) : group.index?.get(id);
+    const lookup = group.kind === 'plant' ? group.nodes.get(id)?.[0]?.dataset.plantKey : id;
+    const urls = group.edits.has(id) ? group.edits.get(id) : group.index?.get(lookup);
     const status = urls?.length ? 'photo' : urls === null ? 'unlisted' : urls ? 'empty'
       : group.failed ? 'error' : !group.index ? 'pending' : group.kind === 'plant' ? 'empty' : 'unlisted';
     for (const node of group.nodes.get(id) || []) paintThumb(node, status, urls || []);
@@ -164,8 +165,9 @@
     state.draft = null;
   }
   function resultFor(state, result, slot) {
-    if (!result || (state.hero ? result.category : state.plant ? result.species : result.itemId) !== state.item.id
+    if (!result || (state.hero ? result.category : result.itemId) !== state.item.id
         || (state.hero && slot && result.categoryId !== state.current.categoryId)
+        || (state.plant && (slot || result.eligible) && (result.species !== state.item.scientificName || result.plantSize !== state.item.plantSize))
         || (state.plant && slot && result.speciesId !== state.current.speciesId)
         || typeof result.eligible !== 'boolean' || typeof result.published !== 'boolean'
         || (slot && (!state.plant && !state.hero && result.slot === undefined ? 1 : result.slot) !== slot)
@@ -193,7 +195,7 @@
       state.message = state.current.eligible ? '' : state.hero
         ? 'This slide is unavailable. No homepage photos were changed.'
         : state.plant
-        ? 'This scientific name is not on Plants of Place. No photos were changed.'
+        ? 'This plant and pot size are unavailable on Plants of Place. No photos were changed.'
         : 'Photos can be published only for existing active products in the shop. This item has not been changed.';
     } catch (_) {
       state.phase = 'load_error'; state.message = 'Could not check the ' + state.subject + ' photo. Check your connection and try again.';
@@ -226,7 +228,7 @@
     try {
       const result = resultFor(state, await state.db[state.write](state.item.id, {
         ...(state.hero ? { categoryId: state.current.categoryId } : {}),
-        ...(state.plant ? { speciesId: state.current.speciesId } : {}),
+        ...(state.plant ? { speciesId: state.current.speciesId, species: state.item.scientificName, plantSize: state.item.plantSize } : {}),
         slot: draft.slot, blob: draft.blob, operationId: draft.operationId, expectedImageUrl: draft.expectedImageUrl,
       }, value => {
         if (state.phase !== 'publishing') return;
@@ -243,9 +245,9 @@
         ? 'Photo published. Customers will see the new ' + state.item.name + ' photo when they next open the shop.'
         : 'Photo published to ' + state.site + '. Customers will see it when the catalogue next loads.';
       if (result.published && !state.hero) {
-        const target = state.plant ? { species: state.item.id } : { itemId: state.item.id };
+        const target = state.plant ? { species: state.item.scientificName, plantSize: state.item.plantSize } : {};
         window.dispatchEvent(new CustomEvent(state.plant ? 'gs-plant-photo-published' : 'gs-product-photo-published', {
-          detail: { ...target, slot: draft.slot, imageUrl: result.imageUrls[draft.slot - 1] },
+          detail: { itemId: state.item.id, ...target, slot: draft.slot, imageUrl: result.imageUrls[draft.slot - 1] },
         }));
       }
     } catch (failure) {
@@ -268,6 +270,8 @@
     host.setAttribute('aria-label', title);
     host.setAttribute('aria-busy', String(['loading', 'processing', 'publishing'].includes(state.phase)));
     host.append(element('h3', title));
+    const size = state.plant && (window.GSPlantPicker?.formatLabel(state.item.plantSize) || state.item.plantSize);
+    if (state.plant) host.append(element('strong', state.item.scientificName + ' · ' + size));
     const status = element('p', state.message, 'note'); status.setAttribute('role', 'status'); status.setAttribute('aria-live', 'polite'); host.append(status);
     const actions = element('div', undefined, 'actions');
     function button(label, handler, disabled = false, name = '') {
@@ -288,10 +292,10 @@
       if (state.draft) preview(state.draft.url, 'Preview', images);
       host.append(images);
       if (state.draft) host.append(element('p', 'Publishing changes only the ' + state.item.name + ' slide on the shop homepage.', 'note'));
-    } else drawGallery(state, preview);
+    } else drawGallery(state, preview, size);
     drawActions(state, actions, button);
   }
-  function drawGallery(state, preview) {
+  function drawGallery(state, preview, size) {
     const host = state.host, urls = state.current.imageUrls;
     const positions = element('div', undefined, 'filters');
     positions.setAttribute('role', 'group'); positions.setAttribute('aria-label', 'Choose a ' + state.subject + ' photo');
@@ -316,8 +320,8 @@
     if (imageURL(currentUrl(state))) preview(imageURL(currentUrl(state)), slotName(state.slot) + ' on ' + state.site);
     if (state.draft) preview(state.draft.url, slotName(state.draft.slot) + ' preview');
     const tip = state.draft
-      ? 'Publishing makes this photo public on ' + state.site + '. ' + (state.plant ? 'It applies to every size of ' + state.item.name + '.' : 'Only the selected photo changes.')
-      : !urls[0] && state.plant ? 'One gallery for all pot sizes. The botanical reference stays visible until you publish the main photo.'
+      ? 'Publishing makes this photo public on ' + state.site + '. ' + (state.plant ? 'This change applies to ' + size + ' only.' : 'Only the selected photo changes.')
+      : !urls[0] && state.plant ? 'Add the main photo for this size first. Other pot sizes have their own photos.'
       : !urls[0] ? 'Add the main photo first. This is the cover customers see in the shop.'
       : !currentUrl(state) ? 'Take or choose a photo for this view. The main photo stays on the cover.'
       : !urls[1] ? 'The main photo is the cover. Select Photo 2 to add another view.'
@@ -358,21 +362,19 @@
     host.append(actions);
   }
 
-  function mount(host, { item, species, hero, canWrite, db }) {
+  function mount(host, { item, hero, canWrite, db }) {
     if (!host) return;
     host.replaceChildren();
-    // Botanical identities are always explicit. A plant size can never reach
-    // the shop RPC or borrow a draft attached to another species.
-    const plant = typeof species === 'string' && !!species.trim();
-    if (hero !== undefined && (!homepage.has(hero) || plant || item)) { host.hidden = true; return; }
+    // Partially identified plants must never reach the shop RPC.
+    const plant = !!(item?.scientificName || item?.plantSize);
+    if (hero !== undefined && (!homepage.has(hero) || item)) { host.hidden = true; return; }
     const read = hero ? 'getHeroPhoto' : plant ? 'getPlantPhoto' : 'getStoreProductPhoto';
     const write = hero ? 'publishHeroPhoto' : plant ? 'publishPlantPhoto' : 'publishStoreProductPhoto';
     if (hero) item = { id:hero, name:homepage.get(hero).name };
-    if (plant) item = { id:species, name:species };
-    if (!canWrite || !item || item.archived || item.scientificName || item.plantSize || !db
+    if (!canWrite || !item?.id || item.archived || (plant && (!item.scientificName || !item.plantSize)) || !db
         || typeof db[read] !== 'function' || typeof db[write] !== 'function') { host.hidden = true; return; }
     host.hidden = false;
-    const identity = (hero ? 'homepage:' : plant ? 'species:' : 'item:') + item.id;
+    const identity = plant ? JSON.stringify([item.id, item.scientificName, item.plantSize]) : (hero ? 'homepage:' : 'item:') + item.id;
     let items = states.get(db); if (!items) { items = new Map(); states.set(db, items); }
     // Reclaim completed editors; never discard a selected or uncertain upload.
     for (const [key, old] of items) {
