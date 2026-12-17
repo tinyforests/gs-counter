@@ -222,7 +222,7 @@
     if (state.draft) preview(state.draft.url, slotName(state.draft.slot) + ' preview');
     const tip = state.draft
       ? 'Publishing makes this photo public on ' + state.site + '. ' + (state.plant ? 'It applies to every size of ' + state.item.name + '.' : 'Only the selected photo changes.')
-      : !urls[0] && state.plant ? 'Any existing botanical reference stays visible until you publish the main photo for this species.'
+      : !urls[0] && state.plant ? 'One gallery for all pot sizes. The botanical reference stays visible until you publish the main photo.'
       : !urls[0] ? 'Add the main photo first. This is the cover customers see in the shop.'
       : !currentUrl(state) ? 'Take or choose a photo for this view. The main photo stays on the cover.'
       : !urls[1] ? 'The main photo is the cover. Select Photo 2 to add another view.'
@@ -239,13 +239,17 @@
       host.append(progress);
     }
     const locked = ['loading', 'processing', 'publishing', 'uncertain', 'conflict'].includes(state.phase);
-    for (const [label, camera] of [['Take photo', true], ['Choose photo', false]]) {
+    // The normal file picker supports a photo library, files and the camera
+    // on supported phones. Keep a direct camera shortcut beside it.
+    const imageLabel = state.draft ? 'Choose again' : !state.hero && currentUrl(state) ? 'Change image' : 'Add image';
+    for (const [label, camera] of [[imageLabel, false], ['Take photo', true]]) {
       const input = element('input'); input.type = 'file'; input.accept = 'image/*'; input.hidden = true;
       input.setAttribute('aria-label', label);
       if (camera) input.setAttribute('capture', 'environment');
       const slot = state.slot;
       input.onchange = () => select(state, input, slot); host.append(input);
-      button(label, () => input.click(), locked, camera ? 'camera' : 'library');
+      const control = button(label, () => input.click(), locked, camera ? 'camera' : 'library');
+      if (!camera && !state.draft) control.className = 'btn';
     }
     if (state.draft) {
       if (state.phase === 'conflict') {

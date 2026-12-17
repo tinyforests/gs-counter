@@ -1,9 +1,9 @@
-# Counter photos for the shop and Plants of Place
+# Counter photos and shop homepage
 
 ## Shop homepage
 
 In **Stock → Shop homepage**, pick **Objects**, **Books** or **Tools**.
-Each panel shows the current picture. Use **Take photo** or **Choose photo**
+Each panel shows the current picture. Use **Add image** or **Take photo**
 and check the preview alongside the current picture. Keep the subject near
 the centre so it fits the different screen crops. Tap **Publish photo** on the
 first change or **Replace photo** for a subsequent change. Wait for the
@@ -22,14 +22,45 @@ the expected URL is null. `shop_hero_photos()` exposes only the category and
 current published URL. Replaced files retain their original public URLs.
 Run `supabase/tests/shop_hero_photos_readiness.sql` on staging only.
 
+### Text and colours
+
+In **Stock → Shop homepage**, tap **Edit text & colours** beneath the photo
+for the slide you want. Check the live preview as you type. Keep the title
+and button label. Clear the small heading, italic line, description or footnote
+to hide it. Use plain text on one line in each field. The button still links to
+the same collection.
+
+Tap a swatch or enter a six-digit hex code such as `#3d4535`. The button
+reverses the text and background colours. If the contrast is below 4.5 to 1,
+tap **Use readable text colour** or choose another pair. Tap **Publish changes**
+to update this slide, then reload the shop to check it. **Cancel** discards the
+text and colour edits for this slide. Photo previews have their own controls.
+
+If another steward has changed the slide, copy any wording you want to keep.
+**Reload latest** replaces your draft with the published version. If the
+connection drops, **Retry changes** checks the same revision and wording.
+Drafts survive switching tabs in Counter until you reload or close the page.
+
+Apply `supabase/migrations/20261217003854_shop_hero_content.sql` after the
+homepage photo migration. Counter reads all three published slides from
+`shop_hero_content()` when the first editor opens. An authorised steward
+publishes one category using `store_publish_hero_content` with its current
+revision and eight text and colour values. Run
+`supabase/tests/shop_hero_content_readiness.sql` on staging only.
+
 ## Plants of Place
+
+In **Stock → Plants**, tap a plant’s name. Under **Plants of Place photos**,
+tap **Add image** to choose a file or **Take photo** to use the camera.
+Review the preview, then tap **Publish photo**. This works from any pot size
+in **All items** too. You can publish a photo without saving a stock change.
 
 Go to **Stock → Plants → Needs photo** to find species without a studio photo.
 The list includes all 340 current plant species regardless of stock. A botanical
 reference on the website does not count as a studio photo. Check the full
 scientific name, especially when species share the same common name.
 
-Choose **Add photo**, take or select an image and review it before publishing.
+Choose **Add image**, take or select an image and review it before publishing.
 The first published photo becomes the cover for every pot size. The editor stays
 open for **Photo 2** and **Photo 3**. Use **All species** to add another view
 or replace one later. Existing references and credits remain available as a
@@ -61,8 +92,8 @@ older upload operations keep their original position. The public catalogue
 returns the cover as `image_url` and the ordered list as `image_urls`.
 
 In **Stock → In stock · needs photo**, stewards see published items with a
-positive count at this studio and no main photo. Tap **Add photo**, then
-**Take photo** or **Choose photo** and **Publish photo**. The count drops
+positive count at this studio and no main photo. Tap **Add image**, then
+**Add image** or **Take photo** and **Publish photo**. The count drops
 after the first photo. The editor stays open for Photo 2 and Photo 3 until
 the steward taps **Done with this item**. To add or replace shots later,
 open the item under **All items → Shop photos**.

@@ -183,6 +183,36 @@ async function choose(slot) {
       await assert.rejects(()=>db.publishPlantPhoto(target,{...change,operationId:randomUUID()}),unavailable);
     }
     assert.equal(uploads.length,4);assert.equal(events.length,4);
+    // Start with an empty species gallery and work through ordinary stock
+    // entries, without opening the photography lists or changing inventory.
+    wrongIntent=undefined;
+    galleries.delete(target);
+    const openVariant=async index=>{
+      click('.item-row [data-open="'+variants[index].id+'"]');await settle();
+      assert(q('.item-edit [data-plant-photo]'));
+      assert.equal(q('[data-product-photo]'),null);
+      assert.deepEqual(calls.at(-1).args.p_species,[target]);
+    };
+    await openVariant(0);
+    assert.equal(q(action('library')).textContent,'Add image');
+    assert.equal(q(action('camera')).textContent,'Take photo');
+    const stockField=q('.item-edit [data-f="price"]');
+    stockField.value='17.50';
+    await choose(1);
+    assert.equal(uploads.length,4,'Picking a photo only previews it');
+    click(action('publish'));await settle();
+    assert.equal(stockField.value,'17.50','Photo publication preserves unsaved price fields');
+    assert.equal(uploads.length,5);
+    const cover=galleries.get(target)[0];
+    assert.equal(q('.item-edit [data-plant-photo] img').src,cover);
+    filter('all');await openVariant(1);
+    assert.equal(q('.item-edit [data-plant-photo] img').src,cover,'The other pot size sees the same cover');
+    await choose(2);click(action('publish'));await settle();
+    assert.equal(galleries.get(target)[0],cover);
+    assert.ok(galleries.get(target)[1]);
+    assert.equal(uploads.at(-1).targetBucket,bucket);
+    assert.deepEqual(variants,original);
+    assert(calls.every(c=>['store_get_plant_photos','store_prepare_plant_photo','store_publish_plant_photo'].includes(c.name)));
     console.log('PASS Plants of Place: 340 exact names, size and alias search, zero and absent stock, incomplete batches, explicit preview, immutable uploads, retries, three views, replacement and conflict, isolated plant storage.');
   } finally {dom.window.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});

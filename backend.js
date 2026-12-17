@@ -400,6 +400,87 @@
       superseded:intent.current_image_url!==intent.image_url};
   }
 
+  // Only these fields are editable. Photos, destinations and category IDs
+  // belong to separate workflows and never enter this payload.
+  const heroFields = [
+    {key:"eyebrow",label:"Small heading",max:45},
+    {key:"title",label:"Title",max:32,required:true},
+    {key:"emphasis",label:"Italic line",max:32},
+    {key:"description",label:"Description",max:220},
+    {key:"button_label",label:"Button label",max:28,required:true},
+    {key:"footnote",label:"Footnote",max:60},
+  ];
+  const heroKeys = [...heroFields.map(f=>f.key),"background","foreground"];
+  const heroHex = value=>typeof value==="string" && /^#[0-9a-f]{6}$/i.test(value);
+  function heroContrast(a,b){
+    if(!heroHex(a) || !heroHex(b))return 0;
+    const luminance=hex=>{
+      const rgb=[1,3,5].map(start=>parseInt(hex.slice(start,start+2),16)/255)
+        .map(x=>x<=0.04045 ? x/12.92 : ((x+0.055)/1.055)**2.4);
+      return .2126*rgb[0]+.7152*rgb[1]+.0722*rgb[2];
+    };
+    const x=luminance(a),y=luminance(b);
+    return (Math.max(x,y)+.05)/(Math.min(x,y)+.05);
+  }
+  function heroIssue(values){
+    if(!values || Object.keys(values).length!==heroKeys.length || !heroKeys.every(k=>typeof values[k]==="string")){
+      return "Check the text and colours for this slide.";
+    }
+    for(const {key,label,max,required} of heroFields){
+      const value=values[key];
+      if(required && !value.trim())return label+" is required.";
+      if(Array.from(value).length>max)return label+" must be "+max+" characters or fewer.";
+      if(/[<>\x00-\x1f\x7f-\x9f\u2028\u2029]/.test(value))return label+" must be one line of plain text without angle brackets.";
+    }
+    const ratio=heroContrast(values.background,values.foreground);
+    if(!ratio)return "Enter both colours as six-digit hex codes, like #3d4535.";
+    return ratio<4.5 ? "Use more contrast between the text and background. The minimum is 4.5 to 1." : "";
+  }
+  window.GSHeroContent={fields:heroFields,keys:heroKeys,hex:heroHex,contrast:heroContrast,issue:heroIssue};
+  function heroError(code){
+    return Object.assign(new Error("Could not confirm the shop homepage content."),{code});
+  }
+  function validHeroRevision(n){return Number.isInteger(n) && n>=0 && n<=2147483647;}
+  function readHeroRow(row){
+    if(!row || !heroCategories.includes(row.category) || !validHeroRevision(row.revision))throw heroError("unavailable");
+    const {category,revision,...values}=row;
+    if(heroIssue(values))throw heroError("unavailable");
+    return {category,revision,...values};
+  }
+  async function getHeroContent(){
+    const rows=await atomicRpc("shop_hero_content",{},[]);
+    if(!Array.isArray(rows) || rows.length!==heroCategories.length)throw heroError("unavailable");
+    const checked=rows.map(readHeroRow);
+    if(new Set(checked.map(row=>row.category)).size!==heroCategories.length)throw heroError("unavailable");
+    return checked;
+  }
+  const canEditHeroContent=()=>!!steward?.id && ["admin","steward"].includes(steward.role);
+  async function publishHeroContent(category,expectedRevision,content){
+    if(!canEditHeroContent())throw heroError("permission");
+    if(!heroCategories.includes(category) || !validHeroRevision(expectedRevision) || heroIssue(content)){
+      throw heroError("invalid_argument");
+    }
+    const values={...content,background:content.background.toLowerCase(),foreground:content.foreground.toLowerCase()};
+    let rows;
+    try {
+      // Reusing the same revision and values after a lost reply is safe. The
+      // RPC accepts an exact replay without publishing another revision.
+      rows=await atomicRpc("store_publish_hero_content",{
+        p_category:category,p_expected_revision:expectedRevision,p_content:values,
+      },[]);
+    } catch(e) {
+      if(e.databaseCode==="40001" || /HERO_CONTENT_CONFLICT/.test(e.message))throw heroError("conflict");
+      if(e.code!=="unavailable" && e.databaseCode==="42501")throw heroError("permission");
+      if(e.code!=="unavailable" && e.databaseCode==="22023")throw heroError("invalid_argument");
+      throw heroError("unavailable");
+    }
+    if(!Array.isArray(rows) || rows.length!==1)throw heroError("unavailable");
+    const saved=readHeroRow(rows[0]);
+    if(saved.category!==category || ![expectedRevision,expectedRevision+1].includes(saved.revision)
+        || !heroKeys.every(key=>saved[key]===values[key]))throw heroError("unavailable");
+    return saved;
+  }
+
   /* ---------- complete, read-only reports ---------- */
   const reportFields = {
     sales: ["id","created_ms","day","studio","customer_name","lines","total","item_count","method","note","voided"],
@@ -511,6 +592,7 @@
     publishPlantPhoto: (species,change,progress)=>publishPhoto(species,change,progress,"plant"),
     getHeroPhoto,
     publishHeroPhoto: (category,change,progress)=>publishPhoto(category,change,progress,"hero"),
+    canEditHeroContent, getHeroContent, publishHeroContent,
     async listStoreOrders(filter){
       const rows=await atomicRpc("store_list_orders",{p_filter:filter},[]);
       if(!Array.isArray(rows)) throw new Error("The order list could not be verified. Refresh before preparing an order.");

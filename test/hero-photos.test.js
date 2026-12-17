@@ -115,7 +115,14 @@ async function publish(category){click(action(category,'publish'));await settle(
     incomplete=false;click(action('tools','reload'));await settle();
     for(const category of categories){
       assert.equal(current(category),defaults[category]);assert.equal(card(category).querySelector('input[capture]').getAttribute('capture'),'environment');
-      assert(action(category,'library'));assert(action(category,'camera'));assert(!action(category,'publish'));
+      assert.equal(action(category,'library').textContent,'Add image');
+      assert.equal(action(category,'camera').textContent,'Take photo');
+      assert(!action(category,'publish'));
+      const input = action(category,'library').closest('section').querySelector('input[type=file]:not([capture])');
+      let picked = false;
+      input.addEventListener('click', e=>{e.preventDefault();picked=true;},{once:true});
+      action(category,'library').click();
+      assert(picked,'Add image opens the image picker without publishing');
     }
     await choose('books');await choose('objects');
     const booksDraft=preview('books');

@@ -274,13 +274,37 @@ label.field span,.stats span{font-family:var(--mono);font-size:11px;text-transfo
   .homepage-photos .actions{display:grid;grid-template-columns:1fr 1fr;gap:8px}
   .wrap.wide .homepage-photos .actions .btn{font-size:15px;min-height:48px;padding:5px;min-width:0}
   .homepage-photos .actions .btn:only-child{grid-column:1/-1}
+  .homepage-slide{min-width:0}
+  .hero-editor{margin-top:12px}
+  .hero-edit-toggle{width:100%;min-height:48px;display:flex;align-items:center;justify-content:space-between;gap:8px;cursor:pointer;padding:8px 0;border:0;border-top:1px solid var(--line);background:transparent;text-align:left;font-size:16px}
+  .hero-edit-toggle::after{content:"+";font:22px var(--display)}
+  .hero-edit-toggle[aria-expanded=true]::after{content:"−"}
+  .hero-editor .hero-preview{display:grid;justify-items:start;gap:13px;padding:22px 18px;overflow-wrap:anywhere}
+  .hero-preview>*{max-width:100%;min-width:0}
+  .hero-preview [data-preview=eyebrow]{font:11px/1.4 var(--mono);letter-spacing:.09em;text-transform:uppercase}
+  .hero-preview .hero-preview-title{font:34px/1.08 Georgia,serif;letter-spacing:-.035em}
+  .hero-preview .hero-preview-title em{display:block}
+  .hero-preview [data-preview=description]{font-size:15px;line-height:1.5}
+  .hero-preview [data-preview=button_label]{display:block;padding:9px 14px;font-size:14px;font-weight:500}
+  .hero-preview [data-preview=footnote]{font:11px/1.5 var(--mono)}
+  .hero-editor .field{margin:14px 0 0}
+  .hero-editor textarea,.hero-editor input[type=text]{display:block;min-width:0;width:100%;padding:10px;background:var(--panel);color:var(--ink);border:0;border-bottom:1px solid var(--ink);font:16px/1.45 var(--sans);min-height:46px}
+  .hero-editor textarea{resize:vertical}
+  .hero-editor .field small{float:right;font-size:11px;letter-spacing:0}
+  .hero-colours{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .hero-colours input[type=color]{display:block;width:100%;padding:2px;min-height:46px;cursor:pointer;background:var(--panel);border:1px solid var(--line)}
+  .hero-colours input[type=text]{font-family:var(--mono);padding:8px;text-transform:uppercase}
+  .hero-editor .actions{margin:0;padding:12px 0;background:var(--bg)}
+  .hero-editor [role=status]{margin:12px 0 0;font-size:15px}
+  .hero-editor [data-content-error]{border-left:3px solid var(--danger);padding-left:10px}
+  @media(max-width:560px){.hero-editor .actions{position:sticky;bottom:0;padding-bottom:max(12px,env(safe-area-inset-bottom))}}
 </style>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
 <script src="config.js"></script>
-<script src="backend.js?v=2e8835a18655"></script>
+<script src="backend.js?v=1cb282b2485c"></script>
 <script src="plant-species.js"></script>
 <script src="plant-picker.js"></script>
-<script src="product-photos.js?v=3226c64680f5"></script>
+<script src="product-photos.js?v=736388bc7782"></script>
 <script src="reports.js?v=5642505e84a5"></script>
 <script>
 window.addEventListener("error", e => {
@@ -1465,7 +1489,7 @@ window.addEventListener("error", e => {
     const open = S.editItem === i.id;
     const id = esc(i.id);
     const meta = photoQueue.rows.get(i.id);
-    const action = open ? 'Close' : plant && meta.imageUrl ? 'Edit photos' : 'Add photo';
+    const action = open ? 'Close' : plant && meta.imageUrl ? 'Edit photos' : 'Add image';
     const detail = plant
       ? (i.common ? esc(i.common) + ' · ' : '') + '<span data-plant-photo-count>' + plantPhotoCount(meta) + '</span>'
       : (i.sku ? esc(i.sku) + ' · ' : '') + onHand(i) + ' on hand';
@@ -1524,6 +1548,173 @@ window.addEventListener("error", e => {
       </details>`;
   }
 
+  // Keep text edits separate from each photo editor. Reattach these three
+  // nodes on tab changes so drafts, focusable controls and pending replies
+  // stay with their own slide. Nothing is saved in device storage.
+  const heroEditors = new WeakMap();
+  function mountHeroEditor(host,db){
+    const category=host.dataset.heroContent;
+    let group=heroEditors.get(db);
+    if(!group){group={panels:new Map(),rows:null};heroEditors.set(db,group);}
+    if(group.panels.has(category)){host.append(group.panels.get(category));return;}
+    const {fields,keys,hex,contrast,issue}=window.GSHeroContent;
+    const name=category[0].toUpperCase()+category.slice(1);
+    const root=document.createElement('div');
+    root.className='hero-editor';
+    root.innerHTML=`
+      <button type="button" class="hero-edit-toggle" data-content-action="edit" aria-expanded="false" aria-controls="hero-editor-${category}" aria-label="Edit text &amp; colours for ${name}">Edit text &amp; colours</button>
+      <div id="hero-editor-${category}" data-content-panel role="group" aria-label="${name} homepage text and colours" hidden>
+        <p class="note" role="status" data-content-load></p>
+        <button type="button" class="btn ghost" data-content-action="retry" hidden>Retry loading</button>
+        <div data-content-form hidden>
+          <div class="hero-preview" aria-label="${name} slide preview">
+            <span data-preview="eyebrow"></span>
+            <div class="hero-preview-title"><span data-preview="title"></span><em data-preview="emphasis"></em></div>
+            <span data-preview="description"></span>
+            <span data-preview="button_label"></span>
+            <span data-preview="footnote"></span>
+          </div>
+          <div class="hero-colours">
+            ${[['background','Background'],['foreground','Text']].map(([key,label])=>`
+            <div>
+              <label class="field"><span>${label}</span><input type="color" data-colour-picker="${key}" aria-label="${label} colour"></label>
+              <input type="text" data-content-field="${key}" aria-label="${label} hex code" maxlength="7" spellcheck="false" autocapitalize="none" autocomplete="off">
+            </div>`).join('')}
+          </div>
+          <p class="note" data-contrast></p>
+          <button class="btn ghost" type="button" data-content-action="contrast" hidden>Use readable text colour</button>
+          ${fields.map(({key,label,max,required})=>`
+          <label class="field">
+            <span><small data-count="${key}" aria-hidden="true"></small>${label}${required?' (required)':''}</span>
+            ${key==='description' ? `<textarea rows="4" maxlength="${max}" data-content-field="${key}"></textarea>`
+              : `<input type="text" maxlength="${max}" data-content-field="${key}" ${required?'required':''} autocomplete="off">`}
+          </label>`).join('')}
+          <p class="note">The button always opens the ${name} collection. Publishing here leaves the photo unchanged.</p>
+          <p class="note" data-content-error hidden></p>
+          <p role="status" data-content-status></p>
+          <div class="actions">
+            <button type="button" class="btn" data-content-action="publish" disabled>Publish changes</button>
+            <button type="button" class="btn ghost" data-content-action="cancel">Cancel</button>
+          </div>
+        </div>
+      </div>`;
+    group.panels.set(category,root);host.append(root);
+    const find=selector=>root.querySelector(selector);
+    const action=key=>find('[data-content-action="'+key+'"]');
+    const field=key=>find('[data-content-field="'+key+'"]');
+    const picker=key=>find('[data-colour-picker="'+key+'"]');
+    const panel=find('[data-content-panel]'), form=find('[data-content-form]');
+    const loading=find('[data-content-load]'), status=find('[data-content-status]');
+    const preview=find('.hero-preview'), error=find('[data-content-error]');
+    let current=null, busy=false, conflict=false, retry=null;
+
+    function draft(){
+      return Object.fromEntries(keys.map(k=>[k,picker(k)?field(k).value.toLowerCase():field(k).value]));
+    }
+    function refresh(){
+      if(!current)return;
+      const values=draft(), locked=busy || !!retry;
+      for(const {key,max} of fields){
+        const text=values[key];
+        const display=find('[data-preview="'+key+'"]');
+        display.textContent=text;display.hidden=!text.trim();
+        find('[data-count="'+key+'"]').textContent=Array.from(text).length+' / '+max;
+      }
+      const button=find('[data-preview="button_label"]');
+      for(const key of ['background','foreground']){
+        if(!hex(values[key]))continue;
+        picker(key).value=values[key];
+        preview.style[key==='background'?'backgroundColor':'color']=values[key];
+        button.style[key==='background'?'color':'backgroundColor']=values[key];
+      }
+      const ratio=contrast(values.background,values.foreground);
+      const number=(Math.floor(ratio*100)/100).toFixed(2);
+      find('[data-contrast]').textContent=ratio ? 'Contrast '+number+' to 1'+(ratio>=4.5?' · Readable':' · Too low') : '';
+      action('contrast').hidden=!hex(values.background) || ratio>=4.5;
+      action('contrast').disabled=locked;
+      const problem=issue(values);
+      error.textContent=problem;error.hidden=!problem;
+      form.querySelectorAll('textarea,input').forEach(el=>{el.disabled=locked;});
+      const dirty=keys.some(k=>values[k]!==current[k]);
+      action('publish').disabled=busy || conflict || !!problem || !dirty;
+      action('publish').textContent=busy?'Publishing…':retry?'Retry changes':'Publish changes';
+      action('cancel').disabled=busy;
+      action('cancel').textContent=conflict || retry?'Reload latest':'Cancel';
+    }
+    function show(row,message=''){
+      current=row;retry=null;conflict=false;
+      for(const key of keys)field(key).value=row[key];
+      status.textContent=message;
+      form.hidden=false;loading.textContent='';refresh();
+    }
+    async function load(latest=false){
+      if(busy)return;
+      busy=true;form.hidden=true;action('retry').hidden=true;
+      loading.textContent='Loading published text and colours…';
+      try{
+        // A single, lazy read covers all three slides. Take a fresh snapshot
+        // after a conflict. Existing drafts in other panels retain their version.
+        if(latest || !group.rows)group.rows=db.getHeroContent().then(rows=>new Map(rows.map(row=>[row.category,row])));
+        const rows=await group.rows;
+        if(!rows.has(category))throw Error();
+        busy=false;show(rows.get(category));
+      }catch(_){
+        group.rows=null;busy=false;
+        if(current)form.hidden=false;
+        loading.textContent='Couldn’t load the published slide. Check your connection and try again.';
+        action('retry').hidden=false;
+      }
+    }
+    function changed(){
+      if(!conflict && !retry)status.textContent='';
+      refresh();
+    }
+    for(const key of keys)field(key).oninput=changed;
+    for(const key of ['background','foreground']){
+      picker(key).oninput=picker(key).onchange=()=>{field(key).value=picker(key).value;changed();};
+    }
+    action('contrast').onclick=()=>{
+      const bg=field('background').value;
+      const choices=['#3d4535','#fffaf2','#000000','#ffffff'];
+      field('foreground').value=choices.find(c=>contrast(bg,c)>=4.5) || '#000000';
+      changed();
+    };
+    action('edit').onclick=()=>{
+      panel.hidden=!panel.hidden;
+      action('edit').setAttribute('aria-expanded',String(!panel.hidden));
+      if(!panel.hidden && !current)load();
+    };
+    action('retry').onclick=()=>load(true);
+    action('cancel').onclick=()=>{
+      if(conflict || retry){load(true);return;}
+      show(current);action('edit').click();action('edit').focus();
+    };
+    action('publish').onclick=async()=>{
+      if(busy || conflict || !current || !S.canWrite || !db.canEditHeroContent())return;
+      const values=retry || draft();
+      if(issue(values) || !keys.some(k=>values[k]!==current[k])){refresh();return;}
+      busy=true;status.textContent='Publishing changes…';refresh();
+      try{
+        const row=await db.publishHeroContent(category,current.revision,values);
+        busy=false;group.rows=null;
+        show(row,name+' text and colours published. Reload the shop to see this slide.');
+      }catch(e){
+        busy=false;
+        if(e.code==='conflict'){
+          retry=null;conflict=true;
+          status.textContent='This slide changed elsewhere. Your draft is still here. Copy any edits you want to keep, then use Reload latest to discard this draft and review the published version.';
+        }else if(e.code==='permission' || e.code==='invalid_argument'){
+          retry=null;
+          status.textContent=e.code==='permission'?'You need steward access to publish this slide.':'Couldn’t publish. Check the text and colours and try again.';
+        }else{
+          retry=values;
+          status.textContent='Couldn’t confirm publication. Retry the same changes, or use Reload latest to discard this draft and check the published slide.';
+        }
+        refresh();
+      }
+    };
+  }
+
   function renderStock(){
     if (S.stockMode === "count") return renderStocktake();
     if (!S.canWrite && S.stockFilter === 'homepage') S.stockFilter = 'all';
@@ -1552,16 +1743,20 @@ window.addEventListener("error", e => {
     if (homepage) {
       const ready = window.GSProductPhotos && typeof S.db?.getHeroPhoto === 'function' && typeof S.db?.publishHeroPhoto === 'function';
       $app.innerHTML = stockHeader + (ready ? `
-        <p class="lede">These three photos rotate on the shop homepage. Keep the subject near the centre so it stays in view on phones and wider screens.</p>
+        <p class="lede">Choose a slide to change its image, text or colours. Keep the subject near the centre so it stays in view on phones and wider screens.</p>
         <div class="homepage-photos">
-          <section data-hero-photo="objects"></section>
-          <section data-hero-photo="books"></section>
-          <section data-hero-photo="tools"></section>
+          ${['objects','books','tools'].map(category=>`<div class="homepage-slide">
+            <section data-hero-photo="${category}"></section>
+            <div data-hero-content="${category}"></div>
+          </div>`).join('')}
         </div>` : '<p class="note">Refresh Counter to load the shop homepage photos.</p>');
       wireFilters();
       $app.querySelectorAll('[data-hero-photo]').forEach(host => window.GSProductPhotos.mount(host, {
         hero: host.dataset.heroPhoto, canWrite: S.canWrite, db: S.db,
       }));
+      if (S.canWrite && S.db?.canEditHeroContent?.() && window.GSHeroContent) {
+        $app.querySelectorAll('[data-hero-content]').forEach(host=>mountHeroEditor(host, S.db));
+      }
       return;
     }
 
@@ -1763,7 +1958,7 @@ window.addEventListener("error", e => {
           <button class="btn" data-save="${esc(i.id)}">Save</button>
         </div>
         <p class="note">Changing the price only affects sales from now on. Removing hides it from the counter; past sales keep it.</p>
-        ${S.canWrite && !i.scientificName ? '<section data-product-photo hidden></section>' : ''}
+        ${S.canWrite ? i.scientificName ? '<section data-plant-photo hidden></section>' : '<section data-product-photo hidden></section>' : ''}
       </div>`;
   }
 
@@ -1772,9 +1967,15 @@ window.addEventListener("error", e => {
     if (!panel) return;
     const id = panel.dataset.edit;
     const val = f => (panel.querySelector(`[data-f="${f}"]`) || {}).value;
-    if (window.GSProductPhotos) window.GSProductPhotos.mount(panel.querySelector('[data-product-photo]'), {
-      item: S.items.find(item => item.id === id), canWrite: S.canWrite, db: S.db,
-    });
+    const item = S.items.find(row => row.id === id);
+    if (item && !item.archived && S.canWrite && window.GSProductPhotos) {
+      // A pot size has its own price and count, but shares its species gallery.
+      const species = item.scientificName;
+      const host = panel.querySelector(species ? '[data-plant-photo]' : '[data-product-photo]');
+      window.GSProductPhotos.mount(host, {
+        ...(species ? {species} : {item}), canWrite: S.canWrite, db: S.db,
+      });
+    }
 
     panel.querySelector("[data-save]").onclick = async () => {
       const name = String(val("name") || "").trim();
