@@ -267,8 +267,37 @@
     } catch (_) { return ''; }
   }
 
-  // Only the two published galleries and the shop's original assets supply
-  // thumbnails. A botanical illustration and a homepage slide aren't covers.
+  // Share the public catalogue's exact species keys. No stock or staff data
+  // travels to Plants of Place, including when the steward searches by tag.
+  let referenceRequest;
+  function loadReferences() {
+    if (!window.fetch) return Promise.resolve(new Map());
+    if (!referenceRequest) referenceRequest = (async () => {
+      const index = new Map();
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 6000);
+      try {
+        const response = await window.fetch('https://plantsofplace.com/data/plant-images.json', {
+          credentials:'omit', redirect:'error', referrerPolicy:'no-referrer', signal:controller.signal,
+        });
+        if (!response.ok) return index;
+        const { photos } = await response.json();
+        for (const [name, photo] of Object.entries(photos || {})) {
+          const match = /^https:\/\/inaturalist-open-data\.s3\.amazonaws\.com\/photos\/([1-9]\d*)\/medium\.(jpe?g)$/i.exec(photo?.url);
+          if (!match || !Number.isSafeInteger(photo.photo_id) || String(photo.photo_id) !== match[1]
+              || !['cc-by','cc-by-sa','cc0'].includes(photo.license) || typeof photo.attribution !== 'string') continue;
+          const licence = photo.license.toUpperCase().replaceAll('-', ' ');
+          index.set(name, { url:photo.url, small:photo.url.replace('/medium.', '/small.'),
+            credit:photo.attribution + ' · ' + licence, id:photo.photo_id, licence:photo.license });
+        }
+      } catch (_) { /* Offline: continue using the size-specific studio albums. */ }
+      finally { clearTimeout(timer); }
+      return index;
+    })();
+    return referenceRequest;
+  }
+
+  // Validate studio uploads separately from the public reference index.
   function coverURL(raw, kind) {
     const href = imageURL(raw);
     if (!href) return '';
@@ -283,9 +312,11 @@
     return /^(?:[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\/)[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\.(jpe?g|png|webp)$/i.test(path) ? href : '';
   }
 
-  function paintThumb(node, status, urls = []) {
+  function paintThumb(node, status, urls = [], reference) {
     const kind = node.dataset.thumb;
-    const src = urls.length && coverURL(urls[0], kind);
+    const src = reference?.small || (urls.length && coverURL(urls[0], kind));
+    const fallback = status;
+    if (reference) status = 'photo';
     if (urls.length && !src) status = 'error';
     node.dataset.state = status;
     node.replaceChildren();
@@ -298,7 +329,8 @@
     } else {
       const label = { pending:'Checking photo', empty:kind === 'plant' ? 'No studio photo' : 'No photo',
         unlisted:'Not listed online', error:'Photo unavailable', broken:'Photo saved, preview unavailable',
-        photo:urls.length + (urls.length === 1 ? ' photo' : ' photos') }[status];
+        photo:reference ? 'Botanical reference · ' + reference.credit
+          : urls.length + (urls.length === 1 ? ' photo' : ' photos') }[status];
       node.title = label;
       node.setAttribute('aria-label', label);
       delete node.dataset.count;
@@ -308,7 +340,12 @@
     } else if (status === 'photo') {
       const img = new Image();
       img.alt = ''; img.loading = 'lazy'; img.decoding = 'async'; img.referrerPolicy = 'no-referrer';
-      img.onerror = () => { if (img.parentNode === node) paintThumb(node, 'broken'); };
+      img.onerror = () => {
+        if (img.parentNode !== node) return;
+        if (reference && img.src !== reference.url) img.src = reference.url;
+        else if (reference && urls.length) paintThumb(node, fallback, urls);
+        else paintThumb(node, 'broken');
+      };
       if (!decorative && urls.length > 1) node.dataset.count = String(urls.length);
       node.append(img);
       img.src = src;
@@ -318,13 +355,19 @@
   // Cache per Stock or Sale visit. The staff editor identifies each item by
   // UUID. Public plant covers are indexed by exact species and size instead.
   let stock = null;
-  function resetThumbnails() { stock = null; }
+  function resetThumbnails() { stock = null; referenceRequest = null; }
   function paintGroup(group, id) {
-    const lookup = group.kind === 'plant' ? group.nodes.get(id)?.[0]?.dataset.plantKey : id;
+    const nodes = group.nodes.get(id);
+    if (!nodes) return;
+    const lookup = group.kind === 'plant' ? nodes[0].dataset.plantKey : id;
+    const reference = group.references?.get(nodes[0].dataset.species);
     const urls = group.edits.has(id) ? group.edits.get(id) : group.index?.get(lookup);
     const status = urls?.length ? 'photo' : urls === null ? 'unlisted' : urls ? 'empty'
       : group.failed ? 'error' : !group.index ? 'pending' : group.kind === 'plant' ? 'empty' : 'unlisted';
-    for (const node of group.nodes.get(id) || []) paintThumb(node, status, urls || []);
+    for (const node of nodes) {
+      if (group.loadingReferences) paintThumb(node, 'pending');
+      else paintThumb(node, status, urls || [], reference);
+    }
   }
   function syncThumb(state) {
     if (state.hero || stock?.db !== state.db) return;
@@ -355,6 +398,14 @@
         const retry = root.querySelector('#refreshThumbs');
         if (retry) retry.textContent = [visit.plant, visit.shop].some(v=>v.failed && v.nodes.size) ? 'Retry photos' : 'Refresh photos';
       };
+      if (g.kind === 'plant' && g.nodes.size && !g.references && !g.loadingReferences) {
+        g.loadingReferences = true;
+        loadReferences().then(index => {
+          g.references = index;
+          g.loadingReferences = false;
+          paint();
+        });
+      }
       paint();
       if (queue || !g.nodes.size || g.started) continue;
       g.started = true;
@@ -475,6 +526,10 @@
   const slotName = slot => slot === 1 ? 'Main photo' : 'Photo ' + slot;
   async function load(state) {
     state.phase = 'loading'; state.message = 'Checking the current ' + state.subject + ' photo…'; draw(state);
+    if (state.plant) loadReferences().then(index => {
+      state.reference = index.get(state.item.scientificName);
+      if (state.reference && state.phase === 'idle') draw(state);
+    });
     try {
       state.current = resultFor(state, await state.db[state.read](state.item.id));
       syncThumb(state);
@@ -531,6 +586,8 @@
         ? 'Your earlier photo was published, but another steward has since replaced it. The current photo is shown below.'
         : state.hero
         ? 'Photo published. Customers will see the new ' + state.item.name + ' photo when they next open the shop.'
+        : state.plant
+        ? 'Photo published to Plants of Place for this size. The botanical reference is shown when available.'
         : 'Photo published to ' + state.site + '. Customers will see it when the catalogue next loads.';
       if (result.published && !state.hero) {
         const target = state.plant ? { species: state.item.scientificName, plantSize: state.item.plantSize } : {};
@@ -571,6 +628,7 @@
       const figure = element('figure'); const img = element('img');
       img.referrerPolicy = 'no-referrer'; img.alt = caption + ': ' + state.item.name;
       img.src = url; figure.append(img, element('figcaption', caption)); parent.append(figure);
+      return figure;
     }
     if (state.phase === 'load_error') { button('Retry photo check', () => load(state), false, 'reload'); host.append(actions); return; }
     if (!state.current || !state.current.eligible || state.phase === 'loading') return;
@@ -590,6 +648,18 @@
   }
   function drawGallery(state, preview, size) {
     const host = state.host, urls = state.current.imageUrls;
+    if (state.reference) {
+      const ref = state.reference;
+      const figure = preview(ref.url, 'Botanical reference · ' + ref.credit);
+      const source = element('a', 'iNaturalist');
+      source.href = 'https://www.inaturalist.org/photos/' + ref.id;
+      const licence = element('a', 'Licence');
+      licence.href = 'https://creativecommons.org/' + (ref.licence === 'cc0'
+        ? 'publicdomain/zero/1.0/' : 'licenses/' + ref.licence.slice(3) + '/4.0/');
+      for (const link of [source, licence]) { link.target = '_blank'; link.rel = 'noopener noreferrer'; }
+      figure.querySelector('figcaption').append(' · ', source, ' · ', licence);
+      host.append(element('p', 'Studio photos · ' + size, 'note'));
+    }
     const positions = element('div', undefined, 'filters');
     positions.setAttribute('role', 'group'); positions.setAttribute('aria-label', 'Choose a ' + state.subject + ' photo');
     for (let slot = 1; slot <= 3; slot++) {
@@ -613,10 +683,11 @@
     if (isBook(state) && state.phase === 'idle') {
       host.append(element('p', 'For a sage background, photograph one closed book from above. Leave a strip of plain tabletop around all four edges.', 'note'));
     }
-    if (imageURL(currentUrl(state))) preview(imageURL(currentUrl(state)), slotName(state.slot) + ' on ' + state.site);
+    if (imageURL(currentUrl(state))) preview(imageURL(currentUrl(state)), slotName(state.slot) + (state.reference ? ' · ' + size : ' on ' + state.site));
     if (state.draft) preview(state.draft.url, slotName(state.draft.slot) + ' preview');
     const tip = state.draft
       ? 'Publishing makes this photo public on ' + state.site + '. ' + (state.plant ? 'This change applies to ' + size + ' only.' : 'Only the selected photo changes.')
+      : state.reference ? 'Studio photos are saved for this size. The botanical reference stays on Plants of Place and in Counter.'
       : !urls[0] && state.plant ? 'Add the main photo for this size first. Other pot sizes have their own photos.'
       : !urls[0] ? 'Add the main photo first. This is the cover customers see in the shop.'
       : !currentUrl(state) ? 'Take or choose a photo for this view. The main photo stays on the cover.'

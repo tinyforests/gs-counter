@@ -344,7 +344,7 @@ label.field span,.stats span{font-family:var(--mono);font-size:11px;text-transfo
 <script src="backend.js?v=3ec4efe9e03f"></script>
 <script src="plant-species.js"></script>
 <script src="plant-picker.js?v=674485ecf250"></script>
-<script src="product-photos.js?v=e7062191301c"></script>
+<script src="product-photos.js?v=33e159027f3d"></script>
 <script src="reports.js?v=76423e8665e6"></script>
 <script>
 window.addEventListener("error", e => {
@@ -1086,6 +1086,7 @@ window.addEventListener("error", e => {
       const item = S.items.find(i => i.id === node.dataset.key);
       if (!item?.scientificName || !item.plantSize) continue;
       node.dataset.thumb = 'plant';
+      node.dataset.species = item.scientificName;
       node.dataset.plantKey = JSON.stringify([item.scientificName, item.plantSize]);
       changed = true;
     }
@@ -1639,7 +1640,7 @@ window.addEventListener("error", e => {
   function stockThumbnail(i){
     if (!S.db?.getStockPhotoIndex || !window.GSProductPhotos?.mountThumbnails) return '';
     const kind = i.scientificName ? 'plant' : 'shop';
-    const pair = i.scientificName && i.plantSize ? ` data-plant-key="${esc(JSON.stringify([i.scientificName,i.plantSize]))}"` : '';
+    const pair = i.scientificName && i.plantSize ? ` data-species="${esc(i.scientificName)}" data-plant-key="${esc(JSON.stringify([i.scientificName,i.plantSize]))}"` : '';
     return `<span role="img" class="stock-thumb" data-thumb="${kind}" data-key="${esc(i.id)}"${pair}></span>`;
   }
   function photoQueueRow(i,plant){
@@ -1971,7 +1972,7 @@ window.addEventListener("error", e => {
         <p class="note" id="photoQueueCount" role="status">${photoQueue.failed ? 'Couldn’t load ' + photoLabel + '. Please try again.' : !photoQueue.rows ? 'Checking ' + photoLabel + '…' : photoCountText(missing.length)}</p>
         <button class="btn text" id="reloadPhotos" ${!photoQueue.rows && !photoQueue.failed?'disabled':''}>${photoQueue.failed?'Retry':'Refresh list'}</button>
       </div>
-      <p class="note">${plantPhotos ? 'Add up to three photos for each pot size. Check the size and tag before publishing. Includes plants with no stock recorded.'
+      <p class="note">${plantPhotos ? 'Plants of Place and Counter show the botanical reference when available. This list tracks studio photos separately. Add up to three photos for each pot size. Check the size and tag before publishing. Includes plants with no stock recorded.'
         : 'Published shop items with stock on hand and no main photo. Add up to three shots before closing the item.'}</p>
       ${!photoQueue.rows ? '' : shown.length ? shown.map(i => photoQueueRow(i,plantPhotos)).join('') : `<div class="empty">${photoEmpty}</div>`}`
       : `<div class="stock-picture-summary"><p class="note">${shown.length} of ${S.items.length} item${S.items.length===1?"":"s"}</p>

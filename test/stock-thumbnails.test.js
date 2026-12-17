@@ -23,7 +23,7 @@ const catalogue = [
   item('other',other,null,{scientificName:other,plantSize:'14cm'}),
 ];
 
-async function fixture(){
+async function fixture(fetch){
   const items=structuredClone(catalogue), calls={plant:[],shop:[]}, errors=[], saved=[];
   const metadata=itemId=>{
     const item=items.find(i=>i.id===itemId),urls=itemId==='tube'?saved:[];
@@ -49,6 +49,7 @@ async function fixture(){
   virtualConsole.on('jsdomError',e=>errors.push(e));
   const dom=new JSDOM(html,{url:'https://counter.example.test/',runScripts:'dangerously',pretendToBeVisual:true,virtualConsole,
     beforeParse(w){
+      if(fetch)w.fetch=fetch;
       w.GS_CONFIG={SUPABASE_URL:origin,STUDIOS:[{id:'hawthorn',name:'Auburn'}]};
       w.GS_PLANT_SPECIES={plants:[species,other].map(scientificName=>({scientificName,commonNames:['Coast Wattle']}))};
       const user={id:async()=>'staff',me:async()=>({email:'test@example.invalid'}),can:async()=>true};
@@ -74,6 +75,49 @@ async function fixture(){
 }
 
 (async()=>{
+  {
+    const requests=[];
+    const ref={photo_id:42,attribution:'Photographer',license:'cc-by',
+      url:'https://inaturalist-open-data.s3.amazonaws.com/photos/42/medium.JPG'};
+    const b=await fixture((url,opts)=>new Promise(resolve=>requests.push({url,opts,resolve})));
+    try{
+      b.calls.plant[0].resolve(new Map([[tubeKey,[plant(1)]],[otherKey,[plant(3)]]]));
+      b.calls.shop[0].resolve(shop());await b.settle();
+      assert.equal(b.thumb('tube').dataset.state,'pending');
+      assert.equal(b.thumb('tool').querySelector('img').src,tool);
+      assert.equal(requests.length,1);
+      const {url,opts,resolve}=requests[0];
+      assert.equal(url,'https://plantsofplace.com/data/plant-images.json');
+      assert.equal(opts.credentials,'omit');assert.equal(opts.referrerPolicy,'no-referrer');assert.equal(opts.redirect,'error');
+      resolve({ok:true,json:async()=>({photos:{[species]:ref,[other]:{...ref,url:'https://bad.example/photos/42/medium.jpg'}}})});
+      await b.settle();
+      const small=ref.url.replace('medium.','small.');
+      for(const id of ['tube','pot']){
+        assert.equal(b.thumb(id).querySelector('img').src,small);
+        assert.match(b.thumb(id).title,/Photographer · CC BY/);
+      }
+      assert.equal(b.thumb('other').querySelector('img').src,plant(3));
+      const image=b.thumb('tube').querySelector('img');
+      image.dispatchEvent(new b.w.Event('error'));assert.equal(image.src,ref.url);
+      image.dispatchEvent(new b.w.Event('error'));assert.equal(b.thumb('tube').querySelector('img').src,plant(1));
+      b.click('[data-open=tube] [data-thumb]');await b.settle();
+      assert.equal(b.q('[data-plant-photo] img').src,ref.url);
+      assert.equal(b.q('[data-plant-photo] figcaption a').href,'https://www.inaturalist.org/photos/42');
+      await b.publish(1);await b.publish(2);
+      assert.equal(b.thumb('tube').querySelector('img').src,small);
+      assert.equal(b.thumb('tube').dataset.count,'2');
+      assert.equal(b.thumb('pot').dataset.count,undefined);
+      assert.equal(requests.length,1);
+    }finally{b.close()}
+  }
+  {
+    const b=await fixture(async()=>{throw Error('offline')});
+    try{
+      b.calls.plant[0].resolve(new Map([[potKey,[plant(2)]]]));await b.settle();
+      assert.equal(b.thumb('pot').querySelector('img').src,plant(2));
+      assert.equal(b.thumb('tube').dataset.state,'empty');
+    }finally{b.close()}
+  }
   {
     const b=await fixture();
     try{

@@ -7,10 +7,11 @@ means the item still needs a photo. A small **2** or **3** shows the number
 of photos in the gallery. A dash means the item is not listed online. An
 exclamation mark means Counter could not display the preview.
 
-Tap the thumbnail or item name to open the editor. Publishing updates the
-thumbnail for that item and pot size only. Botanical reference illustrations
-stay on Plants of Place and do not count as studio photos. Use **Refresh
-photos** to see changes made on another device without closing the editor.
+Tap the thumbnail or item name to open the editor. Both pot sizes show
+the original botanical photograph from Plants of Place where available.
+The editor shows the photographer credit and any studio photos for the
+selected size. Use **Refresh photos** to see changes made on another
+device without closing the editor.
 
 ## New sale
 
@@ -99,11 +100,13 @@ a studio photo. This includes plants with zero or unrecorded stock.
 Search by tag, plant name, common name or pot size. A botanical reference
 on the website does not count as a studio photo.
 
-Each size gets up to three photos. The first is the cover for that size.
+Each size gets up to three studio photos. If a species has no botanical
+reference, the first studio photo becomes the cover for that size.
 Adding a photo of a **14 cm pot** leaves **Tubestock** unchanged, even for
 the same plant. The editor stays open for **Photo 2** and **Photo 3**.
-Use **All sizes** to add another view or replace one later. Published changes
-appear when the catalogue next loads.
+Use **All sizes** to add another view or replace one later. Studio photos
+remain public and keep their own slots even when a botanical photograph
+is displayed.
 
 Apply `supabase/migrations/20261216234101_plant_species_photos.sql` after
 the shop photo migrations, followed by
