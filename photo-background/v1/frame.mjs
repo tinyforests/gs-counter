@@ -8,11 +8,13 @@ function canvas(width, height, read = false) {
   return node.getContext('2d', {willReadFrequently:read});
 }
 
-function segment(source, signal) {
+function segment(source, signal, tool) {
   const view = canvas(size, size, true);
   view.drawImage(source, 0, 0, size, size);
   const rgba = view.getImageData(0, 0, size, size).data;
-  const pad = 10;
+  // Full resolution in both views keeps the thin parts of a tool aligned.
+  // For broader objects the second scale helps recover small feet and rims.
+  const pad = tool ? 0 : 10;
   view.fillStyle = '#898477';
   view.fillRect(0, 0, size, size);
   view.translate(size, 0); view.scale(-1, 1);
@@ -38,7 +40,7 @@ function segment(source, signal) {
 
 // A cropped-off subject, an indistinct silhouette or an almost empty frame
 // should fall back to the original photo.
-export function silhouette(mask) {
+export function silhouette(mask, tool = false) {
   if (!mask || mask.length !== size * size) return null;
   let max = -Infinity, min = Infinity;
   for (const value of mask) {
@@ -50,42 +52,44 @@ export function silhouette(mask) {
   for (let i = 0; i < mask.length; i++) {
     const v = (mask[i] - min) / (max - min);
     alpha[i] = v * 255;
-    if (v < .29) continue;
+    if (v < (tool ? .4 : .29)) continue;
     const x = i % size, y = Math.floor(i / size);
     left = Math.min(x, left); right = Math.max(x, right);
     top = Math.min(y, top); bottom = Math.max(y, bottom);
     area++;
-    if (v > .86) strong++;
+    if (v > (tool ? .82 : .86)) strong++;
   }
   if (left < 2 || top < 2 || right > size - 3 || bottom > size - 3 ||
       area < mask.length * .012 || area > mask.length * .87 || strong < .5 * area) return null;
   // Ignore isolated specks, without filling holes in handles or blades.
+  const floor = tool ? 89 : 48;
   const seen = new Uint8Array(alpha.length), queue = new Int32Array(alpha.length);
   for (let i = 0; i < alpha.length; i++) {
-    if (seen[i] || alpha[i] <= 48) continue;
+    if (seen[i] || alpha[i] <= floor) continue;
     let count = 1;
     queue[0] = i; seen[i] = 1;
     for (let j = 0; j < count; j++) {
       const p = queue[j];
       for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
         const q = p + dy*size + dx;
-        if (alpha[q] > 48 && !seen[q] && Math.abs(q%size - p%size) <= 1) {
+        if (alpha[q] > floor && !seen[q] && Math.abs(q%size - p%size) <= 1) {
           seen[q] = 1; queue[count++] = q;
         }
       }
     }
-    if (count < Math.max(20, area * .0015)) {
+    if (count < Math.max(20, area * (tool ? .02 : .0015))) {
       for (let j = 0; j < count; j++) alpha[queue[j]] = 0;
     }
   }
-  return {alpha};
+  return {alpha, floor};
 }
 
 export async function getMask(source, category, signal) {
   if (!Object.hasOwn(grounds, category)) return null;
-  const shape = silhouette(await segment(source, signal));
+  const tool = category === 'tools';
+  const shape = silhouette(await segment(source, signal, tool), tool);
   if (!shape || signal?.aborted) return null;
-  const {alpha} = shape;
+  const {alpha, floor} = shape;
   const small = canvas(size, size), image = small.createImageData(size, size);
   for (let i = 0; i < alpha.length; i++) image.data[4*i+3] = alpha[i];
   small.putImageData(image, 0, 0);
@@ -94,7 +98,7 @@ export async function getMask(source, category, signal) {
   cut.drawImage(small.canvas, 0, 0, width, height);
   const pixels = cut.getImageData(0, 0, width, height);
   for (let i = 3; i < pixels.data.length; i += 4) {
-    pixels.data[i] = (pixels.data[i] - 48) * 4.25;
+    pixels.data[i] = (pixels.data[i] - floor) * (tool ? 5 : 4.25);
   }
   cut.putImageData(pixels, 0, 0);
   return cut.canvas;

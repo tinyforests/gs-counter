@@ -180,6 +180,24 @@ test('the automatic selector rejects empty, ambiguous and clipped silhouettes', 
   assert.equal(silhouette(pixels), null);
 });
 
+test('tools keep a narrow attached spring but reject isolated background fragments', async () => {
+  const { silhouette } = await import('../photo-background/v1/frame.mjs');
+  const pixels = new Float32Array(320*320);
+  const rect = (x,y,w,h,v) => {
+    for (let row=y;row<y+h;row++) pixels.fill(v,row*320+x,row*320+x+w);
+  };
+  rect(85,50,55,210,.97);
+  rect(166,50,55,210,.97);
+  rect(140,130,26,2,.7);
+  rect(250,135,7,40,.94);
+  const tool = silhouette(pixels,true);
+  assert.ok(tool.alpha[130*320+154] > tool.floor);
+  assert.equal(tool.alpha[155*320+252], 0);
+  assert.equal(tool.alpha[110*320+154], 0);
+  rect(90,0,20,60,.99);
+  assert.equal(silhouette(pixels,true), null);
+});
+
 test('deployment contains the local, versioned model, runtime and editor', () => {
   const hash = bytes => require('node:crypto').createHash('sha256').update(bytes).digest('hex');
   const root = path.join(__dirname, '..');
@@ -192,4 +210,6 @@ test('deployment contains the local, versioned model, runtime and editor', () =>
     assert.ok(read(folder+name).length, name);
   }
   assert.ok(read('index.html').includes('product-photos.js?v='+hash(read('product-photos.js')).slice(0,12)));
+  const frame = folder+'frame.mjs?v='+hash(read(folder+'frame.mjs')).slice(0,12);
+  assert.equal(read('product-photos.js').toString().split(frame).length-1, 2);
 });

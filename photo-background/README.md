@@ -1,6 +1,6 @@
 # Counter photo processing
 
-These files ship together. Change the version directory and update the two dynamic imports in product-photos.js when replacing any assets. The browser requests them only for a main tool or object photo. No external photo service is used.
+The browser requests these files only for a main tool or object photo. No external photo service is used. For a change limited to frame.mjs, refresh both import URLs in product-photos.js with the first 12 characters of the file’s SHA-256 and refresh the script tag in index.html. For changes to the worker, model or runtime, version the whole directory and update its imports.
 
 The module worker runs U²-NetP locally with ONNX Runtime Web. It predicts an outline from two 320 × 320 views. The canvas uses the outline to show the actual item on the category colour. The upload endpoint receives only the steward's selected JPEG. A failed worker, slow connection, clipped edge or weak outline keeps the original view available.
 

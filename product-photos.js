@@ -465,7 +465,7 @@
     const unchanged = () => ({ ...original, backdrop });
     if (signal?.aborted) return unchanged();
     try {
-      const module = import('./photo-background/v1/frame.mjs');
+      const module = import('./photo-background/v1/frame.mjs?v=d9900e40e469');
       const { getMask, render } = signal ? await Promise.race([module, new Promise(resolve => {
         signal.addEventListener('abort', () => resolve({}), {once:true});
       })]) : await module;
@@ -854,7 +854,7 @@
     };
     try {
       const [{ mountRefiner }, { render }, source, mask] = await Promise.all([
-        import('./photo-background/v1/refine.mjs'), import('./photo-background/v1/frame.mjs'),
+        import('./photo-background/v1/refine.mjs'), import('./photo-background/v1/frame.mjs?v=d9900e40e469'),
         decodeCanvas(backdrop.original.blob), decodeCanvas(backdrop.mask),
       ]);
       if (!active()) return;
