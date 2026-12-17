@@ -183,8 +183,21 @@ function selectSize(prefix,size) { const el=d.getElementById(prefix+'Size');el.v
   assert.equal(T.items[0].stock,undefined,'Untracked stock remains untracked');assert.equal(T.items[1].stock,undefined);
   // Opening the separate plant form never promotes an existing item draft.
   d.querySelector('[data-view="stock"]').click();
+  assert.equal(q('#itemFind').type,'search');
+  assert.equal(q('#nNewItem').getAttribute('aria-expanded'),'false');
+  q('#nNewItem').click();
+  assert.equal(q('#nNewItem').getAttribute('aria-expanded'),'true');
+  assert.equal(q('#nCategory').value,'');
+  assert.deepEqual([...q('#nCategory').options].map(option=>option.value),['','objects','books','tools']);
+  q('#nCategory').value='objects';
+  q('#nCategory').dispatchEvent(new W.Event('change'));
+  assert.equal(q('#nAdd').textContent,'Publish item');
   q('#nName').value='Private customer label';
   q('#nNewPlant').click();
+  assert.equal(q('#nCategory').disabled,true);
+  assert.equal(q('#nCategory').value,'');
+  assert.equal(q('#nNewItem').getAttribute('aria-expanded'),'false');
+  assert.equal(q('#nNewPlant').getAttribute('aria-expanded'),'true');
   assert.equal(q('#nBotanical').value,'');
   assert.ok(q('#nBotanical').closest('details').open);
   assert.match(q('#nPlantPicker').textContent,/Plants of Place for enquiries/);
@@ -222,6 +235,16 @@ function selectSize(prefix,size) { const el=d.getElementById(prefix+'Size');el.v
 
   d.querySelector('[data-view="sale"]').click();await wait(10);
   q('#name').value='Kim';q('#name').dispatchEvent(new W.Event('input'));q('#suggest button').click();
+  q('#cNewItem').click();
+  assert.equal(q('#cCategory').disabled,true);
+  q('#cKeep').click();
+  assert.equal(q('#cCategory').disabled,false);
+  q('#cCategory').value='books';
+  q('#cCategory').dispatchEvent(new W.Event('change'));
+  assert.equal(q('#cAdd').textContent,'Publish & add to sale');
+  q('#cKeep').click();
+  assert.equal(q('#cCategory').disabled,true);
+  assert.equal(q('#cCategory').value,'');
   q('#cNewPlant').click();q('#cBotanical').value='Acacia × Test';selectSize('c','tubestock');
   assert.equal(q('#cKeep').checked,true);
   rejectNextItem=true;q('#cAdd').click();await wait(30);

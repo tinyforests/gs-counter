@@ -104,9 +104,69 @@ input.small{width:100%;padding:12px;background:var(--panel);border:0;border-bott
 .total .num{font-family:var(--mono);font-size:30px;font-weight:500}
 
 details.custom{margin:6px 0 10px}
-details.custom summary{cursor:pointer;color:var(--ink-soft);padding:8px 0;list-style:none}
-details.custom summary::before{content:"+ ";}
-.custom-grid{display:grid;grid-template-columns:1fr 110px auto;gap:8px;align-items:end;padding:8px 0}
+details.custom>summary{cursor:pointer;color:var(--ink-soft);padding:8px 0;list-style:none}
+details.custom>summary::before{content:"+ ";}
+.catalogue-tools{display:flex;align-items:stretch;gap:10px;margin:0 0 14px}
+.catalogue-search{display:flex;position:relative;align-items:center;flex:1;min-width:0}
+.catalogue-search svg{position:absolute;left:15px;width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;pointer-events:none}
+.catalogue-search input{appearance:none;min-width:0;width:100%;min-height:54px;padding:12px 12px 12px 48px;background:var(--panel);color:var(--ink);border:2px solid var(--ink);font:17px/1.4 var(--sans)}
+.catalogue-search input::placeholder,.custom input::placeholder{color:var(--ink-soft);opacity:1}
+.catalogue-tools input:focus,.catalogue-tools button:focus-visible,.custom :is(input,select,summary,button):focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.entry-actions{display:flex;gap:8px}
+.entry-actions:empty{display:none}
+.entry-toggle{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:54px;padding:10px 20px;border:1px solid transparent;background:var(--signal);color:#17200f;font:500 17px/1.25 var(--sans);cursor:pointer}
+.entry-toggle::before{content:"";flex:none;width:14px;height:14px;background:linear-gradient(currentColor,currentColor) center/100% 2px no-repeat,linear-gradient(currentColor,currentColor) center/2px 100% no-repeat}
+.entry-toggle[aria-expanded=true]{background:var(--ink);color:var(--bg)}
+.entry-toggle[aria-expanded=true]::before{background-size:100% 2px,0 0}
+.entry-toggle:disabled{opacity:.6;cursor:wait}
+.wrap:not(.wide) .entry-toggle{padding-inline:10px}
+@media(hover:hover){.entry-toggle:hover{box-shadow:inset 0 0 0 2px currentColor}}
+.catalogue-tools+details.custom{margin:0}
+.catalogue-tools+details.custom[open]{margin:0 0 16px;border-left:4px solid var(--signal);padding:16px 20px;background:var(--panel)}
+.custom label.field span{color:var(--ink);font:500 15px/1.4 var(--sans);letter-spacing:normal;text-transform:none}
+.custom label.field{min-width:0}
+.custom label.field :is(input,select).small{border:1px solid var(--ink-soft);height:50px;min-width:0;max-width:100%;font-size:16px}
+.custom-grid{display:grid;grid-template-columns:minmax(0,1fr) 155px;gap:10px;align-items:end;padding:8px 0}
+.custom[data-plant-entry] .custom-grid:has(> label[hidden]){grid-template-columns:minmax(0,1fr)}
+.custom .entry-footer{display:flex;flex-wrap:wrap;align-items:flex-end;gap:12px;margin:8px 0}
+.custom .entry-footer>div{flex:1 1 225px}
+.custom .entry-footer .field{margin:0}
+.custom .entry-footer .note{margin:6px 0 0}
+.custom .entry-footer .btn{min-height:50px}
+.custom .entry-footer .small:disabled{opacity:.7}
+.custom[data-shop-entry] .entry-footer .note{font-weight:500;color:var(--ink)}
+@media(max-width:560px){.custom .entry-footer .btn{width:100%}}
+.custom .row.note{margin-top:4px;min-height:44px;font-size:16px;cursor:pointer}
+.custom input[type=checkbox]{width:20px;height:20px;accent-color:var(--ink)}
+.stock-tools{display:flex;align-items:center;gap:10px 18px;flex-wrap:wrap;margin-bottom:12px}
+.stock-tools .stats{margin:0;flex:1 1 440px;border:none;background:transparent;gap:0}
+.stock-tools .stats div{padding:3px 16px;border-left:1px solid var(--line);min-width:0;overflow-wrap:anywhere}
+.stock-tools .stats div:first-child{padding-left:0;border-left:none}
+.stock-tools .stats b{font-size:19px}
+.stock-tools .stats span{font:14px/1.3 var(--sans);letter-spacing:0;text-transform:none;color:var(--ink-soft)}
+.stock-tools .filters{margin:0;align-items:center;gap:8px}
+.stock-tools .note{margin:0 5px 0 0}
+.stock-tools .chip{border-color:var(--ink-soft)}
+@media(max-width:805px){
+  .catalogue-tools{flex-direction:column}
+  .entry-toggle{flex:1;min-height:50px;padding-inline:8px}
+  .stock-tools .stats{flex-basis:100%}
+}
+@media(max-width:560px){
+  .catalogue-search input{font-size:16px;padding-left:41px}
+  .catalogue-search svg{left:12px;width:19px}
+  .entry-toggle,.wrap:not(.wide) .entry-toggle{font-size:15px;padding-inline:4px;gap:5px}
+  .catalogue-tools+details.custom[open]{padding:14px 12px}
+  .stock-tools .stats{grid-template-columns:1fr 1.15fr 1fr}
+  .stock-tools .stats div{padding:2px 8px}
+  .stock-tools .stats div:last-child{padding-right:0}
+  .stock-tools .stats b{font-size:clamp(14px,4vw,18px)}
+  .stock-tools .stats span{font-size:13px}
+  .stock-tools .filters{width:100%}
+  .stock-tools .note{flex-basis:100%;order:1}
+  .stock-tools .chip{flex:1;padding-inline:5px}
+}
+@media(max-width:354px){.entry-toggle,.wrap:not(.wide) .entry-toggle{font-size:14px}.entry-toggle::before{width:12px;height:12px}}
 @media (max-width:500px){
   .basket .line{display:grid;grid-template-columns:44px auto 44px minmax(0,1fr);gap:8px}
   .basket .name{grid-column:1/-1}
@@ -115,7 +175,6 @@ details.custom summary::before{content:"+ ";}
   .sale-actions .btn{padding-inline:12px}
   #scan{min-width:0}
   .custom .custom-grid{grid-template-columns:minmax(0,1fr) 110px}
-  #cAdd,#nAdd{grid-column:1/-1}
 }
 
 /* payment */
@@ -215,9 +274,6 @@ details.custom summary::before{content:"+ ";}
 }
 .stock-row.low .on{color:var(--danger);font-weight:500}
 .stock-row input.cnt{width:76px;padding:11px 8px;background:var(--panel);border:0;border-bottom:1px solid var(--ink);text-align:right;font-family:var(--mono)}
-.scanbar{display:flex;gap:8px;margin-bottom:14px}
-.scanbar input{flex:1;padding:14px 12px;background:var(--panel);border:0;border-bottom:1px solid var(--ink);outline:none;font-family:var(--mono);font-size:17px}
-.scanbar input:focus{border-bottom-color:var(--accent)}
 .item .sku{font-family:var(--mono);font-size:11px;color:var(--ink-soft);letter-spacing:.04em}
 .banner{background:color-mix(in srgb,var(--danger) 16%,var(--panel));border-left:4px solid var(--danger);padding:12px 14px;margin:14px 0;font-size:15px}
 .item .left{font-family:var(--mono);font-size:12px;color:var(--ink-soft);margin-top:2px}
@@ -271,10 +327,11 @@ label.field span,.stats span{font-family:var(--mono);font-size:11px;text-transfo
 
 <style>
   [hidden]{display:none!important}
-  [data-plant-entry] .custom-grid:has(> label[hidden]){grid-template-columns:minmax(0,1fr) auto}
-  [data-plant-entry] .custom-grid:has(> label[hidden]) .btn{grid-column:auto}
-  .plant-picker{margin:14px 0;padding:14px 0;border-top:1px solid var(--line)}
-  .plant-picker summary{font-family:var(--mono);cursor:pointer;margin-bottom:12px}
+  .custom:not([data-plant-entry]) .plant-picker{display:none}
+  .plant-picker{margin-bottom:12px}
+  .plant-picker summary{font-weight:500;cursor:pointer;padding:10px 0;border-bottom:1px solid var(--line)}
+  .plant-picker[open] summary{margin-bottom:14px}
+  .plant-picker .field{margin-bottom:8px}
   .plant-picker-results{display:grid;gap:6px;max-height:280px;overflow:auto}
   .plant-picker-results .btn{text-align:left;justify-content:flex-start;font-size:14px}
   .field select.small{width:100%;min-height:48px;padding:12px;background:var(--panel);color:var(--ink);border:0;border-bottom:1px solid var(--ink);border-radius:0;font:inherit}
@@ -341,10 +398,10 @@ label.field span,.stats span{font-family:var(--mono);font-size:11px;text-transfo
 </style>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
 <script src="config.js"></script>
-<script src="backend.js?v=3ec4efe9e03f"></script>
+<script src="backend.js?v=915652eff8f9"></script>
 <script src="plant-species.js"></script>
-<script src="plant-picker.js?v=674485ecf250"></script>
-<script src="product-photos.js?v=19cfe0120fab"></script>
+<script src="plant-picker.js?v=b9b501a9083f"></script>
+<script src="product-photos.js?v=a87e7181352b"></script>
 <script src="reports.js?v=76423e8665e6"></script>
 <script>
 window.addEventListener("error", e => {
@@ -728,9 +785,9 @@ window.addEventListener("error", e => {
     }
     // A half-typed new item has nowhere to be restored from, so hold the
     // repaint instead. Both adders sit above their list, so they get used.
-    const offList = $app.querySelector("details[data-plant-entry]") || (S.view === "sale" && S.step === 2
-        && ["cName", "cPrice", "cSize", "cPlantFind"].includes(focused))
-      || (S.view === "stock" && ["nName", "nPrice", "nSize", "nPlantFind"].includes(focused));
+    const offList = $app.querySelector("details[data-plant-entry],details[data-shop-entry]") || (S.view === "sale" && S.step === 2
+        && ["cName", "cPrice", "cSize", "cPlantFind", "cKeep", "cCategory"].includes(focused))
+      || (S.view === "stock" && ["nName", "nPrice", "nSize", "nPlantFind", "nCategory"].includes(focused));
     const typing = (S.studio && S.view === "sale" && (S.step === 1 || S.step === 3))
       || offList
       || (S.view === "stock" && (S.stockMode === "count" || S.editItem || S.stockFilter === 'homepage'))
@@ -1116,27 +1173,89 @@ window.addEventListener("error", e => {
       </details>`;
   }
 
+  // The entry panel immediately follows the search, including when a query
+  // has no matches. Keep the existing sale and stock permissions separate.
+  function catalogueTools(prefix, query, prompt, label, showAdder, open){
+    const sale = prefix === "c";
+    return `<div class="catalogue-tools">
+      <label class="catalogue-search">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+        <input type="search" id="${sale ? "scan" : "itemFind"}" aria-label="${label}" placeholder="${prompt}" autocomplete="off" value="${esc(query)}">
+      </label>
+      ${showAdder ? `<div class="entry-actions" id="${prefix}EntryActions" role="group" aria-label="Add to ${sale?'sale':'stock'}"></div>` : ""}
+    </div>
+    ${showAdder ? `<details class="custom" id="${prefix}Entry" ${open ? "open" : ""}>
+      <summary>Add a new item</summary>
+      <div id="${prefix}PlantPicker"></div>
+      <label class="field" id="${prefix}PlantFields" hidden><span>Pot size / plant format</span><select class="small" id="${prefix}Size"></select></label>
+      <div class="custom-grid">
+        <label class="field" style="margin:0"><span>Item name</span><input class="small" id="${prefix}Name" placeholder="e.g. Planter"></label>
+        <label class="field" style="margin:0"><span>$ incl. GST</span><input class="small" id="${prefix}Price" aria-label="Price including GST" inputmode="decimal" placeholder="0"></label>
+      </div>
+      ${sale ? `<label class="row note" style="gap:8px"><input type="checkbox" id="cKeep" ${S.canWrite?"":"disabled"}> Save it to the item list too</label>` : ""}
+      <div class="entry-footer">
+        ${S.canWrite ? `<div id="${prefix}Listing" hidden>
+          <label class="field"><span>Shop listing</span>
+            <select class="small" id="${prefix}Category" aria-describedby="${prefix}Publication" autocomplete="off" disabled>
+              <option value="" selected>Counter only</option>
+              <option value="objects">Objects</option>
+              <option value="books">Books</option>
+              <option value="tools">Tools</option>
+            </select>
+          </label>
+          <p class="note" id="${prefix}Publication" role="status"></p>
+        </div>` : ""}
+        <button class="btn" id="${prefix}Add">Add</button>
+      </div>
+      ${sale ? "" : '<p class="note" style="margin:4px 0">Write the next free number and the price on the tag. Enter the final price including GST. Counter won’t add it again.</p>'}
+    </details>` : ""}`;
+  }
+
   function newItemEntry(prefix){
     const plant = window.GSPlantPicker?.readPlant?.(prefix, S.items);
     if (plant) return plant;
     const name = document.getElementById(prefix+"Name").value.trim();
-    const price = parseFloat(document.getElementById(prefix+"Price").value.replace(/[^0-9.]/g,""));
+    const category = document.getElementById(prefix+"Category")?.value;
+    const rawPrice = document.getElementById(prefix+"Price").value;
+    if (category) {
+      if (!S.canWrite || !S.db?.createShopItem || document.getElementById(prefix+"Category").disabled
+        || !["objects","books","tools"].includes(category)
+        || (prefix === "c" && !document.getElementById("cKeep").checked)) {
+        return {error:"Save the item to Counter to publish it. Refresh if the shop is unavailable."};
+      }
+      const amount = rawPrice.trim().replace(/^\$\s*/, "");
+      if (!name || !/^(?:\d{1,8}(?:\.\d{1,2})?|\.\d{1,2})$/.test(amount) || !(Number(amount)>0)) {
+        return {error:"Enter an item name and a price above zero with up to two decimal places."};
+      }
+      return {name,price:Number(amount),plant:{},category};
+    }
+    const price = parseFloat(rawPrice.replace(/[^0-9.]/g,""));
     if (!name || !(price >= 0)) return {error:"Give it a name and a price."};
     return {name,price,plant:{}};
   }
 
   async function saveNewItem(prefix, entry, sku){
-    const {name, price, plant} = entry;
+    const {name, price, plant, category} = entry;
     const button = document.getElementById(prefix+"Add");
     const form = button.closest("details.custom");
-    const controls = plant.scientificName ? [document.getElementById(prefix+"NewPlant"),
-      ...form.querySelectorAll("input:enabled,select:enabled,button:enabled")] : [button];
+    const controls = plant.scientificName || category ? [document.getElementById(prefix+"NewPlant"),document.getElementById(prefix+"NewItem"),
+      ...form.querySelectorAll("input:enabled,select:enabled,button:enabled")].filter(Boolean) : [button];
     controls.forEach(el => el.disabled = true);
     const original = button.textContent;
     button.textContent = "Saving…";
     try {
+      if (category) {
+        form.dataset.shopEntry = 'true';
+        const ref = await S.db.createShopItem({name,price,sku,category});
+        if (!ref?.id) throw new Error("Shop item not confirmed");
+        return ref;
+      }
       return await S.db.collection("items").add({name, price, sku, lowAt:0, archived:false, createdAt:Date.now(), ...plant});
     } catch (e) {
+      if (category) {
+        toast("Couldn’t confirm publication. Check Stock before trying again.");
+        return null;
+      }
       if (!plant.scientificName) throw e;
       const duplicate = e.databaseCode === "23505" || /duplicate|already (exists|used)/i.test(e.message);
       if (duplicate) {
@@ -1162,22 +1281,7 @@ window.addEventListener("error", e => {
       <h1>What are they taking?</h1>
       <p class="lede">Tap an item, or type the number off its tag.</p>
       ${customerHistory(d.name)}
-      <div class="scanbar"><input id="scan" placeholder="Tag number or name" autocomplete="off" value="${esc(S.scan||"")}"></div>
-      <!-- Sits ABOVE the item grid on purpose. Below it, a steward had to
-           scroll past ~190 items to sell a plant that has no tag, which is a
-           thing that happens at the counter mid-sale. It opens itself when a
-           search matches nothing, because that is the moment it is wanted. -->
-      <details class="custom" ${(!S.items.length || noMatch) ? "open" : ""}>
-        <summary>Something not on the list</summary>
-        <div id="cPlantPicker"></div>
-        <label class="field" id="cPlantFields" hidden><span>Pot size / plant format</span><select class="small" id="cSize"></select></label>
-        <div class="custom-grid">
-          <label class="field" style="margin:0"><span>Item</span><input class="small" id="cName" placeholder="e.g. Plant, 140mm"></label>
-          <label class="field" style="margin:0"><span>Price $ (incl. GST)</span><input class="small" id="cPrice" inputmode="decimal" placeholder="0"></label>
-          <button class="btn" id="cAdd" style="min-height:46px">Add</button>
-        </div>
-        <label class="row note" style="gap:8px"><input type="checkbox" id="cKeep" ${S.canWrite?"":"disabled"}> Save it to the item list too</label>
-      </details>
+      ${catalogueTools('c', S.scan||"", 'Name or tag', 'Find an item for this sale', true, !S.items.length || noMatch)}
       ${d.lines.length ? `<div class="basket">
         ${d.lines.map((l,idx) => `<div class="line"><span class="name">${saleLineThumbnail(l)}<span>${esc(l.name)}</span></span>
           <button class="qtybtn" data-dec="${idx}" aria-label="One less">−</button><span class="qtyn">${l.qty}</span>
@@ -1236,7 +1340,13 @@ window.addEventListener("error", e => {
           if (!ref) return;
           itemId = ref.id;
           toast(`Saved to the list as ${num} — write ${num} on its tag.`);
-        } catch(e){ toast("Couldn't save to the list, but it's in this sale."); }
+        } catch(e){
+          if (entry.category) { toast("Check Stock before adding this item to the sale."); return; }
+          toast("Couldn't save to the list, but it's in this sale.");
+        }
+      }
+      if (entry.category && (!itemId || !saleAdd.isConnected)) {
+        toast("Check Stock before adding this item to the sale."); return;
       }
       if (plant.scientificName && !saleAdd.isConnected) {
         toast("Check the saved plant in Stock and add it to the sale."); return;
@@ -1950,24 +2060,24 @@ window.addEventListener("error", e => {
           ${plantPhotos?'<button class="chip" data-stock-filter="plants">Back to stock</button>':''}
         </div>
       </div>` : ''}
-      ${photoMode ? '' : `<p class="lede">Everything you sell, what it costs and how many are left. Tap an item to change its name, price or tag number.</p>
-      <div class="stats">
-        <div><b>${units}</b><span>units on hand</span></div>
-        <div><b>${money(value)}</b><span>at retail</span></div>
-        <div><b>${low.length}</b><span>running low</span></div>
+      ${catalogueTools('n', S.itemQuery,
+        plantPhotos ? 'Find by plant, size or tag' : photoMode ? 'Find by product name or tag' : S.stockFilter === 'plants' ? 'Plant, common name or tag' : 'Find by name, plant or tag',
+        plantPhotos ? 'Find a plant or size' : 'Find stock', S.canWrite && !photoMode, !S.items.length || noMatch)}
+      ${photoMode || q ? '' : `<div class="stock-tools">
+        <div class="stats">
+          <div><b>${units}</b><span>units on hand</span></div>
+          <div><b>${money(value)}</b><span>at retail</span></div>
+          <div><b>${low.length}</b><span>running low</span></div>
+        </div>
+        <div class="filters">
+          <p class="note">${lastCount ? `Last counted ${new Date(lastCount.at).toLocaleDateString("en-AU",{day:"numeric",month:"short",year:"numeric"})}.` : "No stocktake recorded yet."}</p>
+          ${S.canWrite ? `<button class="chip" id="history">Recent changes</button>
+          <button class="chip" id="startCount">Do a stocktake</button>` : ""}
+        </div>
       </div>
       ${low.length ? `<div class="banner">Running low: ${low.map(i => `${esc(i.name)} (${onHand(i)})`).join(", ")}</div>` : ""}
-      ${tracked.length === 0 && S.items.length ? `<div class="banner">Nothing is counted here yet. Run a stocktake to set the opening numbers.</div>` : ""}
-      ${S.canWrite ? `<div class="actions" style="margin-top:0">
-        <button class="btn ghost" id="history">Recent changes</button>
-        <button class="btn" id="startCount">Do a stocktake</button>
-      </div>` : ""}
-      <p class="note">${lastCount ? `Last counted ${new Date(lastCount.at).toLocaleDateString("en-AU",{day:"numeric",month:"short",year:"numeric"})}.` : "No stocktake recorded here yet."}</p>`}
-
-      ${S.stockFilter === 'plants' ? '<p class="note">Plant prices include GST. “Not counted” means an on-hand quantity has not been recorded.</p>' : ''}
-      <div class="scanbar" style="margin-top:14px">
-        <input id="itemFind" aria-label="${plantPhotos?'Find a plant or size':'Find stock'}" placeholder="${plantPhotos?'Plant, size or tag number':photoMode?'Find by product name or number':'Find by plant, common name or number'}" value="${esc(S.itemQuery)}" autocomplete="off">
-      </div>
+      ${tracked.length === 0 && S.items.length ? `<div class="banner">Nothing is counted here yet. Run a stocktake to set the opening numbers.</div>` : ""}`}
+      ${S.stockFilter === 'plants' && !q ? '<p class="note">Plant prices include GST. “Not counted” means an on-hand quantity has not been recorded.</p>' : ''}
       ${photoMode ? `<div class="photo-queue-header">
         <p class="note" id="photoQueueCount" role="status">${photoQueue.failed ? 'Couldn’t load ' + photoLabel + '. Please try again.' : !photoQueue.rows ? 'Checking ' + photoLabel + '…' : photoCountText(missing.length)}</p>
         <button class="btn text" id="reloadPhotos" ${!photoQueue.rows && !photoQueue.failed?'disabled':''}>${photoQueue.failed?'Retry':'Refresh list'}</button>
@@ -1979,23 +2089,7 @@ window.addEventListener("error", e => {
         ${S.db?.getStockPhotoIndex && window.GSProductPhotos?.mountThumbnails ? '<button type="button" class="btn text" id="refreshThumbs">Refresh photos</button>' : ''}
       </div>
 
-      <!-- Above the list, like the sale screen's off-list adder: a new piece
-           gets entered while it is in your hand, and the list is ~190 rows
-           long. Opens itself when a search matches nothing. -->
-      ${S.canWrite ? `
-        <details class="custom" ${(!S.items.length || noMatch) ? "open" : ""}>
-          <summary>Add a new item</summary>
-          <div id="nPlantPicker"></div>
-          <label class="field" id="nPlantFields" hidden><span>Pot size / plant format</span><select class="small" id="nSize"></select></label>
-          <div class="custom-grid">
-            <label class="field" style="margin:0"><span>Name</span><input class="small" id="nName" placeholder="e.g. Wombat, small"></label>
-            <label class="field" style="margin:0"><span>Price $ (incl. GST)</span><input class="small" id="nPrice" inputmode="decimal" placeholder="0"></label>
-            <button class="btn" id="nAdd" style="min-height:46px">Add</button>
-          </div>
-          <p class="note" style="margin:0 0 4px">It takes the next free number — write that on the tag with the price. Enter the final price including GST; Counter does not add it again.</p>
-        </details>` : ""}
-
-      ${onlinePlantOrdersHtml()}
+      ${q ? '' : onlinePlantOrdersHtml()}
       <div class="item-head"><span>No.</span><span>Item</span><span class="r">Price</span><span class="r">On hand</span><span></span></div>
       ${shown.length ? shown.map(itemRow).join("") : `<div class="empty">${q ? "Nothing matches that." : "No items yet. Add your first above."}</div>`}
 
@@ -2060,7 +2154,8 @@ window.addEventListener("error", e => {
       try {
         const ref = await saveNewItem("n", entry, num);
         if (!ref) return;
-        if (plant.scientificName && $add.isConnected) {
+        if ((plant.scientificName || entry.category) && $add.isConnected) {
+          if (entry.category) S.stockFilter = "all";
           S.itemQuery = name;
           S.editItem = ref.id;
           render();
@@ -2070,7 +2165,7 @@ window.addEventListener("error", e => {
     };
     window.GSPlantPicker?.mount(document.getElementById("nPlantPicker"), "n", () => S.items);
 
-    if (S.stockMode === "history") {
+    if (S.stockMode === "history" && !q) {
       const h = document.createElement("div");
       h.innerHTML = `<h2>Recent changes</h2>${S.moves.length ? S.moves.slice(0,40).map(m => `
         <div class="mv"><div>${esc(movementText(m))}</div><div class="t">${new Date(m.at).toLocaleString("en-AU",{day:"numeric",month:"short",hour:"numeric",minute:"2-digit"})}${ONE_STUDIO ? "" : " · " + esc(studioName(m.studio))}</div></div>`).join("") : `<div class="empty">Nothing yet.</div>`}`;

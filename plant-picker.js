@@ -30,13 +30,29 @@
     if (!host || !formats.length) return;
     const byId = suffix => document.getElementById(prefix + suffix);
     const adder = host.closest('details.custom');
-    const heading = adder.querySelector('summary'), originalHeading = heading.textContent;
+    const heading = adder.querySelector('summary');
     const name = byId('Name'), price = byId('Price'), keep = byId('Keep');
     const fields = byId('PlantFields'), submit = byId('Add');
-    const start = document.createElement('button');
-    start.type = 'button'; start.className = 'chip'; start.id = prefix + 'NewPlant';
-    start.textContent = 'Add a new plant';
-    adder.before(start);
+    const listing = byId('Listing'), category = byId('Category'), publication = byId('Publication');
+    const actions = byId('EntryActions');
+    function toggle(kind, label){
+      const button = document.createElement('button');
+      button.type = 'button'; button.className = 'entry-toggle';
+      button.id = prefix + 'New' + kind;
+      button.textContent = label;
+      button.setAttribute('aria-controls', adder.id);
+      actions.append(button);
+      return button;
+    }
+    const item = toggle('Item','Add a new item');
+    const start = toggle('Plant','Add a new plant');
+    heading.hidden = true;
+    function syncButtons(){
+      const plant = !fields.hidden;
+      item.setAttribute('aria-expanded', String(adder.open && !plant));
+      start.setAttribute('aria-expanded', String(adder.open && plant));
+    }
+    syncButtons();
     const botanical = document.createElement('label');
     botanical.className = 'field'; botanical.hidden = true;
     const title = document.createElement('span');
@@ -54,6 +70,25 @@
         : 'Saving publishes this plant and its price on Plants of Place for enquiries. Enter a positive count in Stock to show it as in stock. Keep contact details out of the botanical name.';
       submit.textContent = keep && !keep.checked ? 'Add to sale' : 'Save plant';
     }
+    function shopListing(reset = false) {
+      if (!category) return;
+      const plant = !fields.hidden;
+      listing.hidden = plant;
+      category.disabled = plant || !!(keep && (!keep.checked || keep.disabled));
+      if (reset || category.disabled) category.value = '';
+      adder.toggleAttribute('data-shop-entry', !!category.value);
+      if (plant) return;
+      if (category.value) {
+        publication.textContent = 'Goes live immediately for enquiries until stock is counted. ' +
+          (category.value === 'objects' ? 'Auburn collection only.' : 'Auburn collection or postage within Australia.');
+        submit.textContent = keep ? 'Publish & add to sale' : 'Publish item';
+      } else {
+        publication.textContent = category.disabled ? 'Tick “Save it to the item list too” to choose a shop category.' : 'Choose a category to publish on the shop.';
+        submit.textContent = keep ? 'Add to sale' : 'Add';
+      }
+    }
+    if (category) category.onchange = () => shopListing();
+    shopListing(true);
     function mode(active, fresh) {
       fields.hidden = visibility.hidden = !active;
       botanical.hidden = !fresh;
@@ -61,19 +96,29 @@
       if (keep && !keep.disabled) keep.checked = active;
       if (active) adder.dataset.plantEntry = 'true';
       else delete adder.dataset.plantEntry;
-      heading.textContent = active ? 'Plant details' : originalHeading;
-      start.textContent = active ? 'Cancel plant entry' : 'Add a new plant';
+      syncButtons();
       if (active) explain(); else submit.textContent = 'Add';
+      shopListing(true);
     }
-    if (keep) keep.onchange = () => { if (!visibility.hidden) explain(); };
-    start.onclick = () => {
-      const begin = fields.hidden;
-      adder.open = true; details.open = false;
+    if (keep) keep.onchange = () => { if (!visibility.hidden) explain(); else shopListing(true); };
+    function openEntry(plant){
+      if (submit.disabled) return;
+      const changeMode = plant === fields.hidden;
+      adder.open = changeMode || !adder.open;
+      if (!changeMode) {
+        syncButtons();
+        if (!adder.open) shopListing(true);
+        if (adder.open) (plant ? botanical.hidden ? size : entry : name).focus();
+        return;
+      }
+      details.open = false;
       delete name.dataset.scientificName;
       name.value = entry.value = size.value = price.value = '';
-      mode(begin, begin);
-      (begin ? entry : name).focus();
-    };
+      mode(plant, plant);
+      (plant ? entry : name).focus();
+    }
+    item.onclick = () => openEntry(false);
+    start.onclick = () => openEntry(true);
     const size = document.getElementById(prefix + 'Size');
     size.replaceChildren(new Option('Choose a size', ''));
     formats.forEach(f => size.append(new Option(f.label + ' · ' + priceLabel(f), f.id)));
@@ -95,7 +140,7 @@
     const count = document.createElement('p'); count.className = 'note'; count.setAttribute('aria-live', 'polite');
     const results = document.createElement('div'); results.className = 'plant-picker-results';
     const note = document.createElement('p'); note.className = 'note';
-    note.textContent = formats.map(f => f.label + ' ' + priceLabel(f) + ', ' + f.fulfilment.toLowerCase()).join(' · ') + '. Check the plant is on hand before recording an in-studio sale.';
+    note.textContent = formats.map(f => f.label + ' ' + priceLabel(f) + ' · ' + f.fulfilment).join('. ') + '. Check the plant is on hand before recording an in-studio sale.';
     details.append(summary, searchLabel, count, results, note);
     host.append(details, visibility, botanical);
     function render() {
@@ -103,7 +148,7 @@
       summary.textContent = 'Find an existing plant · ' + plants.length + ' species';
       const query = normalise(search.value);
       const matches = plants.filter(p => normalise(p.scientificName + ' ' + p.commonNames.join(' ')).includes(query));
-      count.textContent = matches.length + ' matches' + (matches.length > 20 ? ' · showing first 20, keep typing to narrow the list' : '');
+      count.textContent = matches.length + (matches.length === 1 ? ' match' : ' matches') + (matches.length > 20 ? ' · showing first 20, keep typing to narrow the list' : '');
       results.replaceChildren();
       matches.slice(0, 20).forEach(p => {
         const button = document.createElement('button'); button.type = 'button'; button.className = 'btn ghost';

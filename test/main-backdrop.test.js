@@ -7,7 +7,7 @@ const { JSDOM } = require('jsdom');
 const source = fs.readFileSync(path.join(__dirname, '../product-photos.js'), 'utf8');
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
-async function editor(t, category, { kind = 'product', fail = false, lostReply = false } = {}) {
+async function editor(t, category, { kind = 'product', lostReply = false } = {}) {
   const dom = new JSDOM('<section></section>', { runScripts:'outside-only', url:'https://counter.example.test/' });
   t.after(() => dom.window.close());
   const w = dom.window, host = w.document.querySelector('section');
@@ -24,9 +24,8 @@ async function editor(t, category, { kind = 'product', fail = false, lostReply =
   const jpeg = (data, width, height) => ({ blob:new w.Blob([data], { type:'image/jpeg' }), width, height });
   api.resizeImage = async (file, book, backdrop) => {
     const original = jpeg('cleaned image', 1600, 1200);
-    const framed = backdrop && !fail ? jpeg('framed image', 1200, 1500) : null;
-    calls.push({ file, book, backdrop, original, framed });
-    return backdrop ? { ...(framed || original), backdrop:{ category:backdrop, original, framed } } : original;
+    calls.push({ file, book, backdrop, original });
+    return original;
   };
 
   // The stored shop category is authoritative, regardless of the editable item label.
@@ -70,49 +69,33 @@ async function editor(t, category, { kind = 'product', fail = false, lostReply =
   return { action, slot, mount, choose, publish, preview, live, urls, writes };
 }
 
-for (const [category, colour] of [['objects','clay'], ['tools','green']]) {
-  test(category + ' main photo previews the backdrop, allows the original and leaves other slots alone', async t => {
+for (const category of ['objects','tools']) {
+  test(category + ' uses the original photograph in all three slots', async t => {
     const e = await editor(t, category);
-    const main = await e.choose(true);
-    assert.equal(main.backdrop, category);
-    assert.equal(main.book, false);
-    assert.equal(e.preview(), main.framed.blob);
-    assert.equal(e.action('toggle-backdrop').textContent, 'Use original');
-    e.action('toggle-backdrop').click();
-    assert.equal(e.preview(), main.original.blob);
-    assert.notEqual(e.preview(), main.file);
-    assert.equal(e.action('toggle-backdrop').textContent, 'Use ' + colour + ' background');
-    assert.equal(e.live.size, 1);
-    e.mount();
-    assert.equal(e.preview(), main.original.blob);
-    assert.equal(e.writes.length, 0);
-    if (category === 'objects') e.action('toggle-backdrop').click();
-    const selected = category === 'objects' ? main.framed : main.original;
-    await e.publish();
-    assert.equal(e.writes[0].blob, selected.blob);
-    assert.equal(e.writes[0].slot, 1);
-    assert.equal(e.writes[0].expectedImageUrl, e.urls[0]);
-    assert.equal(e.live.size, 0);
-    for (const n of [2,3]) {
-      e.slot(n).click();
-      const detail = await e.choose();
-      assert.equal(detail.backdrop, null);
-      assert.equal(detail.book, false);
+    for (const n of [1,2,3]) {
+      if(n>1) e.slot(n).click();
+      const input = await e.choose(n!==2);
+      assert.equal(input.backdrop, undefined);
+      assert.equal(input.book, false);
       assert.equal(e.action('toggle-backdrop'), null);
-      assert.equal(e.preview(), detail.original.blob);
+      assert.equal(e.action('refine-backdrop'), null);
+      assert.equal(e.preview(), input.original.blob);
+      assert.notEqual(e.preview(), input.file);
+      assert.equal(e.writes.length,n-1);
       await e.publish();
-      assert.equal(e.writes[n-1].slot, n);
-      assert.equal(e.writes[n-1].expectedImageUrl, e.urls[n-1]);
-      assert.equal(e.writes[n-1].blob, detail.original.blob);
+      const saved=e.writes[n-1];
+      assert.equal(saved.blob,input.original.blob);
+      assert.equal(saved.slot,n);
+      assert.equal(saved.expectedImageUrl,e.urls[n-1]);
+      assert.equal(e.live.size,0);
     }
-    assert.equal(new Set(e.writes.map(x => x.operationId)).size, 3);
+    assert.equal(new Set(e.writes.map(x => x.operationId)).size,3);
   });
 }
 
-test('an uncertain edge leaves the original ready to publish or cancel', async t => {
-  const e = await editor(t, 'objects', { fail:true });
+test('cancel drops the preview without a write', async t => {
+  const e = await editor(t, 'objects');
   const attempted = await e.choose();
-  assert.equal(attempted.backdrop, 'objects');
   assert.equal(e.preview(), attempted.original.blob);
   assert.equal(e.action('toggle-backdrop'), null);
   e.action('cancel').click();
@@ -126,7 +109,6 @@ test('an uncertain edge leaves the original ready to publish or cancel', async t
 test('a lost publication reply locks the selected version and retries the identical operation', async t => {
   const e = await editor(t, 'tools', { lostReply:true });
   const photo = await e.choose();
-  e.action('toggle-backdrop').click();
   await e.publish();
   e.mount();
   assert.equal(e.action('publish').textContent, 'Retry same photo');
@@ -152,64 +134,18 @@ test('books, unclassified items, plants and homepage photos bypass object and to
   ]) {
     const e = await editor(t, category, { kind });
     const input = await e.choose();
-    assert.equal(input.backdrop, null);
+    assert.equal(input.backdrop, undefined);
     assert.equal(input.book, kind === 'product' && category === 'books');
     assert.equal(e.action('toggle-backdrop'), null);
     assert.equal(e.writes.length, 0);
   }
 });
 
-test('the automatic selector rejects empty, ambiguous and clipped silhouettes', async () => {
-  const { silhouette } = await import('../photo-background/v1/frame.mjs');
-  const pixels = new Float32Array(320 * 320);
-  assert.equal(silhouette(null), null);
-  assert.equal(silhouette(pixels), null);
-  const rect = (x, y, w, h, value) => {
-    for (let r=y; r<y+h; r++) pixels.fill(value, r*320+x, r*320+x+w);
-  };
-  rect(100,30,120,240,.25);
-  assert.equal(silhouette(pixels), null);
-  rect(100,30,120,240,.99);
-  rect(120,60,80,60,0);
-  rect(45,70,3,2,.99);
-  const shape = silhouette(pixels);
-  assert.equal(shape.alpha[40*320+102], 255);
-  assert.equal(shape.alpha[65*320+144], 0, 'keep a handle opening');
-  assert.equal(shape.alpha[70*320+45], 0, 'drop tiny specks');
-  rect(110,0,50,35,.99);
-  assert.equal(silhouette(pixels), null);
-});
 
-test('tools keep a narrow attached spring but reject isolated background fragments', async () => {
-  const { silhouette } = await import('../photo-background/v1/frame.mjs');
-  const pixels = new Float32Array(320*320);
-  const rect = (x,y,w,h,v) => {
-    for (let row=y;row<y+h;row++) pixels.fill(v,row*320+x,row*320+x+w);
-  };
-  rect(85,50,55,210,.97);
-  rect(166,50,55,210,.97);
-  rect(140,130,26,2,.7);
-  rect(250,135,7,40,.94);
-  const tool = silhouette(pixels,true);
-  assert.ok(tool.alpha[130*320+154] > tool.floor);
-  assert.equal(tool.alpha[155*320+252], 0);
-  assert.equal(tool.alpha[110*320+154], 0);
-  rect(90,0,20,60,.99);
-  assert.equal(silhouette(pixels,true), null);
-});
-
-test('deployment contains the local, versioned model, runtime and editor', () => {
-  const hash = bytes => require('node:crypto').createHash('sha256').update(bytes).digest('hex');
-  const root = path.join(__dirname, '..');
-  const read = file => fs.readFileSync(path.join(root,file));
-  const folder = 'photo-background/v1/';
-  assert.match(read('.github/workflows/pages.yml').toString(), /cp -R photo-background _site\//);
-  assert.equal(hash(read(folder+'u2netp.onnx')), '309c8469258dda742793dce0ebea8e6dd393174f89934733ecc8b14c76f4ddd8');
-  for (const name of ['frame.mjs','mask.mjs','refine.mjs','ort.wasm.min.mjs','ort-wasm-simd-threaded.mjs',
-    'ort-wasm-simd-threaded.wasm','U2NET-LICENSE.txt','ORT-LICENSE.txt','ORT-ThirdPartyNotices.txt','REMBG-LICENSE.txt']) {
-    assert.ok(read(folder+name).length, name);
-  }
-  assert.ok(read('index.html').includes('product-photos.js?v='+hash(read('product-photos.js')).slice(0,12)));
-  const frame = folder+'frame.mjs?v='+hash(read(folder+'frame.mjs')).slice(0,12);
-  assert.equal(read('product-photos.js').toString().split(frame).length-1, 2);
+test('the deployed uploader skips background assets and uses the original-photo bundle', () => {
+  const dir = path.join(__dirname, '..');
+  const hash = require('node:crypto').createHash('sha256').update(source).digest('hex').slice(0,12);
+  assert.doesNotMatch(source, /photo-background|prepareBackdrop/);
+  assert.doesNotMatch(fs.readFileSync(path.join(dir,'.github/workflows/pages.yml'),'utf8'),/cp -R photo-background/);
+  assert.ok(fs.readFileSync(path.join(dir,'index.html'),'utf8').includes('product-photos.js?v='+hash));
 });

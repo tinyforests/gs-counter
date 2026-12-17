@@ -673,6 +673,23 @@
       const [sales,visits,notes]=await Promise.all(["sales","visits","notes"].map(table=>fetchReportTable(table,range)));
       return {sales,visits,notes};
     },
+    // A shop choice creates both records in one transaction. Retrying a
+    // lost response uses the same UUID and cannot republish an existing item.
+    async createShopItem({ name, price, sku, category } = {}){
+      if (!steward?.id || typeof name !== "string" || !name.trim() || Array.from(name.trim()).length>200
+        || typeof sku !== "string" || !/^[0-9]{3,10}$/.test(sku) || Number(sku)===0
+        || !Number.isFinite(price) || price<=0 || price>=100000000 || Math.round(price*100)/100!==price
+        || !["objects","books","tools"].includes(category)) {
+        throw mkErr("Check the item name, tag, shop category and price.");
+      }
+      const id=crypto.randomUUID();
+      const result=await atomicRpc("counter_create_shop_item",{
+        p_id:id, p_name:name.trim(), p_price:price, p_sku:sku, p_category:category
+      },["items"]);
+      if(result?.id!==id || result.category!==category || result.published!==true)
+        throw mkErr("Could not confirm the shop listing. Check Stock before trying again.");
+      return {id};
+    },
     getStockPhotoIndex,
     getStoreProductPhotos: ids=>getPhotos(ids,false),
     async getStoreProductPhoto(itemId){

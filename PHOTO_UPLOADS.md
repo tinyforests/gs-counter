@@ -20,25 +20,26 @@ basket and payment summary. Tap the photo or name in the list to add the
 item. Check the tag and pot size before adding a plant to the basket.
 Items without a photo remain available by name and tag.
 
-## Main photos for objects and tools
+## Adding items to the shop
 
-Open **Stock**, choose an object or tool and select **Main**. Tap **Add image**
-or **Take photo**. Photograph a single item against a plain contrasting surface
-in even light. Leave space around the whole item, including handles and feet.
-The first cut-out on a device downloads about 16 MB of photo processing files.
-The photo stays on your device until you publish.
+In **Stock**, choose **Add a new item** and enter a name and final GST-inclusive
+price. Leave **Counter only** selected for a studio-only item. Choose **Objects**,
+**Books** or **Tools** and tap **Publish item** to list it on the shop at that price.
+Objects are for Auburn collection. Books and tools can also be posted.
+Uncounted items are enquiry-only until a count is recorded. After publishing,
+use the new item's editor to add a photo and record the actual stock.
 
-Counter previews objects on clay and tools on Gardener Green. Check the
-edges carefully. Thin stems, reflections and busy backgrounds can confuse the
-automatic outline. Use **Refine edges** to brush missing areas back in with
-**Restore** or remove stray background with **Erase**. Adjust brush size,
-use **Undo** if needed and tap **Preview changes**.
+During **New sale**, select **Save it to the item list too** to enable the shop
+choices. Use **Add a new plant** for plant sales and Plants of Place listings.
 
-**Use original** keeps the background as photographed. Counter also offers
-the original if it cannot find a clear outline. Tap **Publish photo** or
-**Replace photo** only when the preview looks right. Keep a copy on your
-phone if you might want the original later. **Photo 2** and **Photo 3**
-keep their backgrounds. Existing gallery images stay as they are.
+## Object and tool photos
+
+Select **Main**, **Photo 2** or **Photo 3**. Tap **Take photo**, **Add image**
+or **Change image**. The preview keeps your photograph’s framing, lighting
+and background. Counter resizes large photos for the web and removes metadata.
+Only **Publish photo** or **Replace photo** makes the selected preview public.
+Keep the original file on your device. To change a previously processed image,
+choose your original again and check the preview before replacing it.
 
 ## Book covers
 
