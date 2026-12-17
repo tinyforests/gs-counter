@@ -267,6 +267,35 @@
     } catch (_) { return ''; }
   }
 
+  const licencePaths = {
+    'cc-by-3.0-au':'licenses/by/3.0/au/', 'cc-by-3.0':'licenses/by/3.0/',
+    'cc-by':'licenses/by/4.0/', 'cc-by-sa':'licenses/by-sa/4.0/', cc0:'publicdomain/zero/1.0/',
+  };
+  function botanicalReference(photo) {
+    if (typeof photo?.url !== 'string' || typeof photo.attribution !== 'string') return;
+    const { url, license, attribution } = photo;
+    let small = url, source, sourceURL;
+    if (Object.hasOwn(photo, 'ala_id')) {
+      const id = photo.ala_id;
+      if (typeof id !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id)
+          || !['cc-by-3.0-au','cc-by-3.0','cc-by','cc0'].includes(license)) return;
+      if (url !== 'https://plantsofplace.com/media/botanical/' + id + '.jpg') return;
+      source = 'Atlas of Living Australia';
+      sourceURL = 'https://images.ala.org.au/image/' + id;
+    } else {
+      const match = /^https:\/\/inaturalist-open-data\.s3\.amazonaws\.com\/photos\/([1-9]\d*)\/medium\.(jpe?g)$/i.exec(url);
+      if (!match || !Number.isSafeInteger(photo.photo_id) || String(photo.photo_id) !== match[1]
+          || !['cc-by','cc-by-sa','cc0'].includes(license)) return;
+      small = url.replace('/medium.', '/small.');
+      source = 'iNaturalist';
+      sourceURL = 'https://www.inaturalist.org/photos/' + photo.photo_id;
+    }
+    const licence = license.toUpperCase().replaceAll('-', ' ');
+    const note = typeof photo.note === 'string' ? photo.note.trim() : '';
+    return { url, small, source, sourceURL, licenceURL:'https://creativecommons.org/' + licencePaths[license],
+      credit:attribution + ' · ' + licence + (note ? ' · ' + note : '') };
+  }
+
   // Share the public catalogue's exact species keys. No stock or staff data
   // travels to Plants of Place, including when the steward searches by tag.
   let referenceRequest;
@@ -283,12 +312,8 @@
         if (!response.ok) return index;
         const { photos } = await response.json();
         for (const [name, photo] of Object.entries(photos || {})) {
-          const match = /^https:\/\/inaturalist-open-data\.s3\.amazonaws\.com\/photos\/([1-9]\d*)\/medium\.(jpe?g)$/i.exec(photo?.url);
-          if (!match || !Number.isSafeInteger(photo.photo_id) || String(photo.photo_id) !== match[1]
-              || !['cc-by','cc-by-sa','cc0'].includes(photo.license) || typeof photo.attribution !== 'string') continue;
-          const licence = photo.license.toUpperCase().replaceAll('-', ' ');
-          index.set(name, { url:photo.url, small:photo.url.replace('/medium.', '/small.'),
-            credit:photo.attribution + ' · ' + licence, id:photo.photo_id, licence:photo.license });
+          const reference = botanicalReference(photo);
+          if (reference) index.set(name, reference);
         }
       } catch (_) { /* Offline: continue using the size-specific studio albums. */ }
       finally { clearTimeout(timer); }
@@ -651,11 +676,10 @@
     if (state.reference) {
       const ref = state.reference;
       const figure = preview(ref.url, 'Botanical reference · ' + ref.credit);
-      const source = element('a', 'iNaturalist');
-      source.href = 'https://www.inaturalist.org/photos/' + ref.id;
+      const source = element('a', ref.source);
+      source.href = ref.sourceURL;
       const licence = element('a', 'Licence');
-      licence.href = 'https://creativecommons.org/' + (ref.licence === 'cc0'
-        ? 'publicdomain/zero/1.0/' : 'licenses/' + ref.licence.slice(3) + '/4.0/');
+      licence.href = ref.licenceURL;
       for (const link of [source, licence]) { link.target = '_blank'; link.rel = 'noopener noreferrer'; }
       figure.querySelector('figcaption').append(' · ', source, ' · ', licence);
       host.append(element('p', 'Studio photos · ' + size, 'note'));

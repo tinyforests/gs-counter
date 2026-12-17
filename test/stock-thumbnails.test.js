@@ -77,7 +77,7 @@ async function fixture(fetch){
 (async()=>{
   {
     const requests=[];
-    const ref={photo_id:42,attribution:'Photographer',license:'cc-by',
+    const ref={photo_id:42,attribution:'Photographer',license:'cc-by',note:'Representative of this group.',
       url:'https://inaturalist-open-data.s3.amazonaws.com/photos/42/medium.JPG'};
     const b=await fixture((url,opts)=>new Promise(resolve=>requests.push({url,opts,resolve})));
     try{
@@ -94,7 +94,7 @@ async function fixture(fetch){
       const small=ref.url.replace('medium.','small.');
       for(const id of ['tube','pot']){
         assert.equal(b.thumb(id).querySelector('img').src,small);
-        assert.match(b.thumb(id).title,/Photographer · CC BY/);
+        assert.match(b.thumb(id).title,/Photographer · CC BY · Representative of this group\./);
       }
       assert.equal(b.thumb('other').querySelector('img').src,plant(3));
       const image=b.thumb('tube').querySelector('img');
@@ -103,12 +103,61 @@ async function fixture(fetch){
       b.click('[data-open=tube] [data-thumb]');await b.settle();
       assert.equal(b.q('[data-plant-photo] img').src,ref.url);
       assert.equal(b.q('[data-plant-photo] figcaption a').href,'https://www.inaturalist.org/photos/42');
+      assert.match(b.q('[data-plant-photo] figcaption').textContent,/Representative of this group\./);
+      assert.equal(b.q('[data-plant-photo] figcaption a:last-child').href,'https://creativecommons.org/licenses/by/4.0/');
       await b.publish(1);await b.publish(2);
       assert.equal(b.thumb('tube').querySelector('img').src,small);
       assert.equal(b.thumb('tube').dataset.count,'2');
       assert.equal(b.thumb('pot').dataset.count,undefined);
       assert.equal(requests.length,1);
     }finally{b.close()}
+  }
+  {
+    const id='d9a2f5e6-ef50-42d2-b705-02cf98612c2a';
+    const url='https://plantsofplace.com/media/botanical/'+id+'.jpg';
+    const ref={ala_id:id,url,attribution:'A. Lyne, Australian Plant Image Index',license:'cc-by-3.0-au',
+      note:'Herbarium specimen <b>on file</b>'};
+    const cases=[
+      ['cc-by-3.0-au','licenses/by/3.0/au/',{url:'https://images.ala.org.au/store/a/2/c/2/'+id+'/original'}],
+      ['cc-by-3.0','licenses/by/3.0/',{url:'https://images.ala.org.au/image/proxyImageThumbnailLarge?imageId='+id}],
+      ['cc-by','licenses/by/4.0/',{url:url.replace('.jpg','.png')}],
+      ['cc0','publicdomain/zero/1.0/',{license:'cc-by-sa'}],
+    ];
+    for(const [license,path,invalid] of cases){
+      const photos={[species]:{...ref,license},[other]:{...ref,...invalid}};
+      const b=await fixture(async()=>({ok:true,json:async()=>({photos})}));
+      try{
+        b.calls.plant[0].resolve(new Map([[tubeKey,[plant(1)]],[otherKey,[plant(2)]]]));await b.settle();
+        for(const id of ['tube','pot']){
+          assert.equal(b.thumb(id).querySelector('img').src,url);
+          assert(b.thumb(id).title.includes(ref.note));
+        }
+        assert.equal(b.thumb('other').querySelector('img').src,plant(2));
+        b.thumb('tube').querySelector('img').dispatchEvent(new b.w.Event('error'));
+        assert.equal(b.thumb('tube').querySelector('img').src,plant(1));
+        b.click('[data-open=tube] [data-thumb]');await b.settle();
+        assert.equal(b.q('[data-plant-photo] img').src,url);
+        const caption=b.q('[data-plant-photo] figcaption');
+        assert(caption.textContent.includes(ref.note));assert.equal(caption.querySelector('b'),null);
+        const [source,licence]=caption.querySelectorAll('a');
+        assert.equal(source.textContent,'Atlas of Living Australia');
+        assert.equal(source.href,'https://images.ala.org.au/image/'+id);
+        assert.equal(licence.href,'https://creativecommons.org/'+path);
+      }finally{b.close()}
+    }
+    for(const changes of [
+      {url:url.replace('https:','http:')},{url:url.replace('.com','.com.example')},
+      {url:url+'?redirect=1'},{url:url.replace(id,uuid)},{url:url.replace('/botanical/','/other/')},
+      {ala_id:id.toUpperCase(),url:url.replace(id,id.toUpperCase())},
+      {ala_id:'malformed',url:url.replace(id,'malformed')},{license:'cc-by-nc'},
+    ]){
+      const photos={[species]:{...ref,...changes}};
+      const b=await fixture(async()=>({ok:true,json:async()=>({photos})}));
+      try{
+        b.calls.plant[0].resolve(new Map());await b.settle();
+        assert.equal(b.thumb('pot').dataset.state,'empty',JSON.stringify(changes));
+      }finally{b.close()}
+    }
   }
   {
     const b=await fixture(async()=>{throw Error('offline')});
