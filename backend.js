@@ -675,7 +675,17 @@
     },
     getStockPhotoIndex,
     getStoreProductPhotos: ids=>getPhotos(ids,false),
-    async getStoreProductPhoto(itemId){return (await getPhotos([itemId],false))[0];},
+    async getStoreProductPhoto(itemId){
+      const [photo]=await getPhotos([itemId],false);
+      if(!photo.eligible || !photo.published)return photo;
+      // The SKU and title are editable. Use the published shop category,
+      // fetched only for the item being edited, never for each thumbnail.
+      const {data,error}=await sb.from("store_products").select("item_id,category")
+        .eq("item_id",itemId).eq("published",true).maybeSingle();
+      if(error || data?.item_id!==itemId || typeof data.category!=="string" || !data.category)
+        throw photoError("Could not verify this shop category. Try again.");
+      return {...photo,category:data.category};
+    },
     publishStoreProductPhoto: (id,change,progress)=>publishPhoto(id,change,progress,"product"),
     getPlantPhotos: ids=>getPhotos(ids,true),
     async getPlantPhoto(id){return (await getPhotos([id],true))[0];},

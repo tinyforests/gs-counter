@@ -290,6 +290,11 @@ label.field span,.stats span{font-family:var(--mono);font-size:11px;text-transfo
   .product-photos figcaption{font-size:14px;margin-top:6px}
   .product-photos .actions{margin-top:16px}
   .product-photos progress{display:block;width:min(100%,360px);margin:12px 0}
+  .book-corners{position:relative;width:calc(100% - 44px);margin:25px auto}
+  .book-corners img,.book-corners svg{position:absolute;inset:0;width:100%;height:100%;max-height:none;pointer-events:none}
+  .book-corners polygon{fill:none;stroke:#fff;stroke-width:2px;filter:drop-shadow(0 0 2px #22251f)}
+  .book-corners button{position:absolute;transform:translate(-50%,-50%);width:44px;height:44px;touch-action:none;cursor:move;padding:0;border:0;background:transparent}
+  .book-corners button::after{content:'';display:block;margin:auto;width:13px;height:13px;border:2px solid #fff;box-shadow:0 0 0 2px #3d4535;background:#7c9a52}
   .photo-queue-row{display:flex;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid var(--line)}
   .photo-queue-row .photo-item{flex:1;text-align:left;min-width:0;background:none;border:0;padding:6px 0;cursor:pointer;overflow-wrap:anywhere}
   .photo-item small{display:block;color:var(--ink-soft);font-size:14px;margin-top:4px}
@@ -316,12 +321,12 @@ label.field span,.stats span{font-family:var(--mono);font-size:11px;text-transfo
   .hero-edit-toggle[aria-expanded=true]::after{content:"−"}
   .hero-editor .hero-preview{display:grid;justify-items:start;gap:13px;padding:22px 18px;overflow-wrap:anywhere}
   .hero-preview>*{max-width:100%;min-width:0}
-  .hero-preview [data-preview=eyebrow]{font:11px/1.4 var(--mono);letter-spacing:.09em;text-transform:uppercase}
+  .hero-preview [data-preview=eyebrow]{font:14px/1.45 var(--sans)}
   .hero-preview .hero-preview-title{font:34px/1.08 Georgia,serif;letter-spacing:-.035em}
   .hero-preview .hero-preview-title em{display:block}
   .hero-preview [data-preview=description]{font-size:15px;line-height:1.5}
   .hero-preview [data-preview=button_label]{display:block;padding:9px 14px;font-size:14px;font-weight:500}
-  .hero-preview [data-preview=footnote]{font:11px/1.5 var(--mono)}
+  .hero-preview [data-preview=footnote]{font:13px/1.5 var(--sans)}
   .hero-editor .field{margin:14px 0 0}
   .hero-editor textarea,.hero-editor input[type=text]{display:block;min-width:0;width:100%;padding:10px;background:var(--panel);color:var(--ink);border:0;border-bottom:1px solid var(--ink);font:16px/1.45 var(--sans);min-height:46px}
   .hero-editor textarea{resize:vertical}
@@ -336,10 +341,10 @@ label.field span,.stats span{font-family:var(--mono);font-size:11px;text-transfo
 </style>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
 <script src="config.js"></script>
-<script src="backend.js?v=38674862ea48"></script>
+<script src="backend.js?v=3ec4efe9e03f"></script>
 <script src="plant-species.js"></script>
 <script src="plant-picker.js?v=674485ecf250"></script>
-<script src="product-photos.js?v=51a4c9f2633b"></script>
+<script src="product-photos.js?v=e7062191301c"></script>
 <script src="reports.js?v=76423e8665e6"></script>
 <script>
 window.addEventListener("error", e => {

@@ -19,6 +19,23 @@ basket and payment summary. Tap the photo or name in the list to add the
 item. Check the tag and pot size before adding a plant to the basket.
 Items without a photo remain available by name and tag.
 
+## Book covers
+
+Open a book in **Stock**, then choose **Add image** or **Take photo**.
+Lay one closed book flat on a contrasting, plain surface. Photograph it
+from above with all four edges in view. Counter looks for the edges on
+your device and shows a centred cover against sage green. Published book
+photos use a 4:5 frame. Portrait covers fill 80% of its height. Wide covers
+fit within the frame with their proportions intact.
+
+Check the preview before tapping **Publish photo** or **Replace photo**.
+For a missed edge, tap **Adjust corners** or **Set corners**, drag the
+four markers onto the book and tap **Preview crop**. For open pages
+or a detail, choose **Use original**. If Counter cannot find a cover it
+keeps the full view. Each photo has its own preview, including the second
+and third images. Only the chosen version is uploaded. Keep the source
+photo on your phone if you might want to crop it again later.
+
 ## Shop homepage
 
 In **Stock → Shop homepage**, pick **Objects**, **Books** or **Tools**.
@@ -53,7 +70,9 @@ Tap a swatch or enter a six-digit hex code such as `#3d4535`. The button
 reverses the text and background colours. If the contrast is below 4.5 to 1,
 tap **Use readable text colour** or choose another pair. Tap **Publish changes**
 to update this slide, then reload the shop to check it. **Cancel** discards the
-text and colour edits for this slide. Photo previews have their own controls.
+text and colour edits for this slide. Text-only tiles follow their category
+colours. Uploaded book photos keep the sage background saved with the image.
+Photo previews have their own controls.
 
 If another steward has changed the slide, copy any wording you want to keep.
 **Reload latest** replaces your draft with the published version. If the

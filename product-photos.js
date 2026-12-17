@@ -1,3 +1,250 @@
+/* Local cover framing. A photo is only a candidate if it has four long,
+   continuous edges making a plausible book. No network or image synthesis. */
+(() => {
+  'use strict';
+  const PROXY_EDGE = 380;
+  const distance = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+
+  // Orient both searches the same way. For a vertical edge the position along
+  // the line is y, and the distance across it is x. Swap those for horizontal.
+  function scan(image, vertical) {
+    const {data, width, height} = image;
+    const across = vertical ? width : height, along = vertical ? height : width;
+    const step = vertical ? 4 : 4 * width, stride = vertical ? 4 * width : 4;
+    const edges = new Float32Array(across * along);
+    for (let y = 0; y < along; y++) {
+      for (let x = 2; x < across - 2; x++) {
+        const i = y * stride + x * step;
+        let contrast = 0;
+        for (let c = i; c < i + 3; c++) {
+          const delta = data[c + step] + data[c + 2 * step] - data[c - step] - data[c - 2 * step];
+          contrast = Math.max(contrast, Math.abs(delta));
+        }
+        // Cap high contrast so small lettering doesn't outweigh a cloth spine.
+        edges[y * across + x] = Math.min(1, Math.max(0, (contrast - 12) / 72));
+      }
+    }
+
+    // Vote for the most continuous lines on either side of the centre.
+    const candidates = [[], []];
+    const votes = new Float32Array(across);
+    for (let k = -18; k <= 18; k++) {
+      const slope = k / 50;
+      votes.fill(0);
+      let samples = 0;
+      for (let y = Math.floor(along * .28); y < along * .72; y += 2) {
+        samples++;
+        const offset = Math.round((y - along / 2) * slope);
+        const begin = Math.max(1, 2 - offset), end = Math.min(across - 1, across - 2 - offset);
+        const start = y * across + offset;
+        for (let x = begin; x < end; x++) votes[x] += edges[start + x];
+      }
+      for (let x = 2; x < across - 2; x++) {
+        const radius = Math.abs(x / across - .5);
+        if (radius < .09 || votes[x] < .25 * samples || votes[x] < votes[x - 1] || votes[x] <= votes[x + 1]) continue;
+        const score = votes[x] / samples + .4 * radius;
+        candidates[Number(x > across / 2)].push({slope, x, score});
+      }
+    }
+    const sides = candidates.map(lines => {
+      const chosen = [];
+      for (const line of lines.sort((a, b) => b.score - a.score)) {
+        if (chosen.some(l => Math.abs(l.x - line.x) < 5 && Math.abs(l.slope - line.slope) < .09)) continue;
+        chosen.push(line);
+        if (chosen.length === 8) break;
+      }
+      return chosen;
+    });
+    const pairs = [];
+    for (const a of sides[0]) for (const b of sides[1]) {
+      if (Math.abs(a.slope - b.slope) < .2 && b.x - a.x > across * .31) pairs.push([a, b]);
+    }
+    function support(p, q) {
+      const n = 44;
+      let sum = 0;
+      for (let j = 0; j < n; j++) {
+        const t = (j + .5) / n;
+        const x = Math.round((1 - t) * p[0] + t * q[0]), y = Math.round((1 - t) * p[1] + t * q[1]);
+        const i = vertical ? y * across + x : x * across + y;
+        sum += Math.max(edges[i - 1], edges[i], edges[i + 1]);
+      }
+      return sum / n;
+    }
+    return {pairs, support};
+  }
+
+  function corners(image) {
+    const {width, height} = image;
+    const vertical = scan(image, true), horizontal = scan(image, false);
+    function meet(a, b) {
+      const x = (a.x - width / 2 + (b.x - height / 2) * a.slope) / (1 - a.slope * b.slope);
+      return [x + width / 2, b.x + x * b.slope];
+    }
+    let result = null, best = 0;
+    for (const [l, r] of vertical.pairs) for (const [t, b] of horizontal.pairs) {
+      const skew = Math.abs(l.slope + r.slope + t.slope + b.slope) / 2;
+      if (skew > .18) continue;
+      const w = (r.x - l.x) / width, h = (b.x - t.x) / height;
+      const ratio = w * width / (h * height);
+      if (ratio < .4 || ratio > 1.3 || w * h < .16) continue;
+      const shape = [meet(l,t), meet(r,t), meet(r,b), meet(l,b)];
+      if (shape.some(([x,y]) => x < 2 || y < 2 || x > width - 3 || y > height - 3)) continue;
+      const [tl, tr, br, bl] = shape;
+      const sides = [vertical.support(tl,bl), vertical.support(tr,br), horizontal.support(tl,tr), horizontal.support(bl,br)];
+      if (Math.min(...sides) < .38) continue;
+      const mean = sides.reduce((s, x) => s + x, 0) / 4;
+      if (mean < .62) continue;
+      const offCentre = Math.abs((l.x + r.x) / width - 1) + Math.abs((t.x + b.x) / height - 1);
+      // Favour the outside of the jacket over its inset artwork or a border.
+      const score = mean + .34 * (w + h) - .18 * offCentre - .4 * skew;
+      if (score > best) { best = score; result = shape; }
+    }
+    return result;
+  }
+
+  // Resolve the small proxy's rounding errors at the original resolution.
+  // Use medians so a torn corner, a shadow or a printed rule near one edge
+  // cannot move that whole edge. A positive offset points into the book.
+  function refine(image, shape) {
+    const {width, height, data} = image;
+    const scale = Math.max(width, height) / PROXY_EDGE;
+    const radius = Math.ceil(4 * scale), gap = Math.max(1, Math.round(.65 * scale));
+    const median = a => a.sort((x,y) => x-y)[Math.floor(a.length / 2)];
+    const shifts = shape.map(([x,y], i) => {
+      const [u,v] = shape[(i+1)%4];
+      const dx = u - x, dy = v - y;
+      const length = Math.hypot(dx,dy);
+      const nx = -dy / length, ny = dx / length;
+      const samples = [];
+      for (let n = 0; n < 48; n++) {
+        const t = .06 + .88 * n / 47;
+        const a = x + t * dx, b = y + t * dy;
+        let best = 22, offset = 0;
+        for (let r = -radius; r <= radius; r++) {
+          const x1 = Math.floor(a + nx * (r-gap)), y1 = Math.floor(b + ny * (r-gap));
+          const x2 = Math.floor(a + nx * (r+gap)), y2 = Math.floor(b + ny * (r+gap));
+          if (x1 < 0 || x2 < 0 || x1 >= width || x2 >= width || y1 < 0 || y2 < 0 || y1 >= height || y2 >= height) continue;
+          const j = 4 * (width * y1 + x1), k = 4 * (width * y2 + x2);
+          const delta = Math.max(Math.abs(data[j] - data[k]), Math.abs(data[j+1] - data[k+1]), Math.abs(data[j+2] - data[k+2]));
+          const score = delta * (1 - .35 * Math.abs(r) / radius);
+          if (score > best) { best = score; offset = r; }
+        }
+        samples.push(offset);
+      }
+      const slope = median(samples.slice(0,24).map((s,j) => (samples[j+24] - s) * 47 / (24 * .88)));
+      const centre = median(samples.map((s,j) => s - slope * (.88 * j / 47 - .44))) + .55 * scale;
+      const shift = t => {
+        const amount = Math.min(radius, Math.max(-radius, centre + t * slope));
+        return [nx * amount, ny * amount];
+      };
+      return [shift(-.5), shift(.5)];
+    });
+    return shape.map(([x,y],i) => {
+      const [dx,dy] = shifts[i][0], [ex,ey] = shifts[(i+3)%4][1];
+      return [(x+dx+ex)/width, (y+dy+ey)/height];
+    });
+  }
+
+  // Texture alone can resemble a rectangle. Check for a sustained change
+  // across the proposed edge that is stronger than the surrounding surface.
+  function distinctEdges({width, height, data}, points) {
+    const gap = Math.max(2, Math.max(width, height) / 180);
+    const shape = points.map(([x,y]) => [x * width, y * height]);
+    const scores = shape.map(([x,y], i) => {
+      const [u,v] = shape[(i+1)%4], dx = u-x, dy = v-y, length = Math.hypot(dx,dy);
+      const nx = -dy * gap / length, ny = dx * gap / length;
+      let strong = 0;
+      for (let j = 0; j < 64; j++) {
+        const t = .05 + .90 * j / 63;
+        const index = r => {
+          const a = Math.floor(x + dx * t + nx * r), b = Math.floor(y + dy * t + ny * r);
+          return a < 0 || b < 0 || a >= width || b >= height ? -1 : 4 * (a + width * b);
+        };
+        const outer = index(-3), near = index(-1.15), inner = index(.8);
+        if (outer < 0 || near < 0 || inner < 0) continue;
+        let edge = 0, background = 0;
+        for (let c = 0; c < 3; c++) {
+          edge = Math.max(edge, Math.abs(data[inner+c] - data[near+c]));
+          background = Math.max(background, Math.abs(data[outer+c] - data[near+c]));
+        }
+        if (edge > 20 && edge > 1.8 * background) strong++;
+      }
+      return strong / 64;
+    });
+    return Math.min(...scores) > .18 && scores.reduce((n,s) => n+s,0) > 2.4;
+  }
+
+  // The surrounding UI can use the same ordered corners for manual adjustment.
+  // Normalised [x,y] pairs are clockwise, starting with the top left corner.
+  function detect(canvas) {
+    const {width, height} = canvas;
+    if (Math.min(width,height) < 100) return null;
+    const scale = Math.min(1, PROXY_EDGE / Math.max(width, height));
+    const small = document.createElement('canvas');
+    small.width = Math.round(width * scale); small.height = Math.round(height * scale);
+    const context = small.getContext('2d', {willReadFrequently:true});
+    context.drawImage(canvas, 0, 0, small.width, small.height);
+    const shape = corners(context.getImageData(0, 0, small.width, small.height));
+    if (!shape) return null;
+    const scaled = shape.map(([x,y]) => [(x + .5) * width / small.width, (y + .5) * height / small.height]);
+    const image = canvas.getContext('2d').getImageData(0, 0, width, height);
+    const points = refine(image, scaled);
+    return points.every(p => p.every(v => v >= 0 && v <= 1)) && distinctEdges(image, points) ? points : null;
+  }
+
+  function render(canvas, points) {
+    const {width, height} = canvas;
+    if (!Array.isArray(points) || points.length !== 4 || points.some(p => !Array.isArray(p) || p.length !== 2 ||
+        p.some(n => !Number.isFinite(n) || n < 0 || n > 1))) throw new Error('Check the four corners of the cover.');
+    const p = points.map(([x,y]) => [x * (width - 1), y * (height - 1)]);
+    for (let i = 0; i < 4; i++) {
+      const a = p[i], b = p[(i+1)%4], c = p[(i+2)%4];
+      if ((b[0]-a[0]) * (c[1]-b[1]) - (b[1]-a[1]) * (c[0]-b[0]) < .01 * width * height)
+        throw new Error('Check the four corners of the cover.');
+    }
+    const [tl,tr,br,bl] = p;
+    const ratio = (distance(tl,tr) + distance(bl,br)) / (distance(tl,bl) + distance(tr,br));
+    // Match the shop's 4:5 frames. Allow a wider jacket to fit within 90%
+    // of the frame width instead of clipping its sides or stretching it.
+    const h = Math.round(Math.min(1200, 1080 / ratio)), w = Math.round(h * ratio);
+    const out = document.createElement('canvas');
+    out.width = 1200; out.height = 1500;
+    const ctx = out.getContext('2d');
+    ctx.fillStyle = '#d8e1cb';
+    ctx.fillRect(0, 0, out.width, out.height);
+    const left = Math.round((out.width - w)/2), top = Math.round((out.height - h)/2);
+    ctx.shadowColor = 'rgba(35,42,23,.21)';
+    ctx.shadowOffsetX = 4; ctx.shadowOffsetY = 12; ctx.shadowBlur = 20;
+    ctx.fillRect(left, top, w, h);
+
+    // Resample directly from the photograph. Interpolating both edge positions
+    // on each row takes out camera tilt without rebuilding letters or artwork.
+    const source = canvas.getContext('2d').getImageData(0, 0, width, height).data;
+    const cover = ctx.createImageData(w, h);
+    const stride = width * 4;
+    for (let j = 0; j < h; j++) {
+      const v = (j + .5) / h;
+      const x0 = tl[0] + v * (bl[0] - tl[0]), y0 = tl[1] + v * (bl[1] - tl[1]);
+      const dx = (tr[0] + v * (br[0] - tr[0]) - x0) / w, dy = (tr[1] + v * (br[1] - tr[1]) - y0) / w;
+      for (let i = 0; i < w; i++) {
+        const x = x0 + (i + .5) * dx, y = y0 + (i + .5) * dy;
+        const ix = Math.floor(x), iy = Math.floor(y);
+        const fx = x - ix, fy = y - iy;
+        const src = 4 * (iy * width + ix), dest = 4 * (j * w + i);
+        for (let c = 0; c < 3; c++) {
+          const k = src + c;
+          cover.data[dest + c] = (1 - fy) * ((1 - fx) * source[k] + fx * source[k+4]) +
+            fy * ((1 - fx) * source[k+stride] + fx * source[k+stride+4]);
+        }
+        cover.data[dest + 3] = 255;
+      }
+    }
+    ctx.putImageData(cover, left, top);
+    return out;
+  }
+  window.GSBookCover = {detect, render};
+})();
+
 /* Shop and Plants of Place photos. Selection is local until explicit publication. */
 (() => {
   'use strict';
@@ -115,7 +362,29 @@
     }
   }
 
-  async function resizeImage(file) {
+  async function jpeg(canvas) {
+    for (const quality of [0.88, 0.76, 0.64, 0.52]) {
+      const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', quality));
+      if (!blob || blob.type !== 'image/jpeg') throw error('Could not prepare this photo as a JPEG. Try another photo.');
+      if (blob.size > 0 && blob.size <= MAX_BYTES) return { blob, width: canvas.width, height: canvas.height };
+    }
+    return null;
+  }
+
+  async function prepareBook(source, original) {
+    // Preserve a metadata-free alternative for open pages and detail shots.
+    // Only the selected version is ever sent to the normal upload endpoint.
+    const book = { original, framed: null, points: null };
+    if (window.GSBookCover) {
+      try {
+        book.points = window.GSBookCover.detect(source);
+        if (book.points) book.framed = await jpeg(window.GSBookCover.render(source, book.points));
+      } catch (_) { /* An unreadable edge must never prevent a normal upload. */ }
+    }
+    return { ...(book.framed || original), book };
+  }
+
+  async function resizeImage(file, frameBook = false) {
     if (!file || !file.size || file.size > MAX_INPUT_BYTES) throw error('Choose a photo smaller than 30 MB.');
     const type = String(file.type || '').toLowerCase();
     if (!(type ? /^image\/(jpeg|png|webp|heic|heif)$/.test(type) : /\.(jpe?g|png|webp|heic|heif)$/i.test(file.name || ''))) {
@@ -138,16 +407,13 @@
         const scale = Math.min(1, edge / Math.max(width, height));
         canvas.width = Math.max(1, Math.round(width * scale));
         canvas.height = Math.max(1, Math.round(height * scale));
-        const context = canvas.getContext('2d');
+        const context = canvas.getContext('2d', {willReadFrequently:frameBook});
         if (!context) throw error('Photo preparation is unavailable in this browser.');
         context.fillStyle = '#ffffff';
         context.fillRect(0, 0, canvas.width, canvas.height);
         context.drawImage(img, 0, 0, canvas.width, canvas.height);
-        for (const quality of [0.88, 0.76, 0.64, 0.52]) {
-          const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', quality));
-          if (!blob || blob.type !== 'image/jpeg') throw error('Could not prepare this photo as a JPEG. Try another photo.');
-          if (blob.size > 0 && blob.size <= MAX_BYTES) return { blob, width: canvas.width, height: canvas.height };
-        }
+        const prepared = await jpeg(canvas);
+        if (prepared) return frameBook ? await prepareBook(canvas, prepared) : prepared;
         edge = Math.round(edge * 0.8);
       }
       throw error('Could not make that photo small enough. Try a simpler or smaller photo.');
@@ -163,6 +429,27 @@
   function discard(state) {
     if (state.draft) URL.revokeObjectURL(state.draft.url);
     state.draft = null;
+  }
+  const isBook = state => !state.hero && !state.plant && state.current?.category === 'books';
+  function bookMessage(draft) {
+    if (!draft.book) return 'Preview only. Nothing has been uploaded yet.';
+    if (!draft.book.framed) return window.GSBookCover
+      ? 'We couldn’t find all four edges. Set the corners, retake the photo or use this full view.'
+      : 'Cover framing is unavailable. Refresh Counter to try again, or use this full view.';
+    return draft.blob === draft.book.framed.blob
+      ? 'Cover preview on sage. Check the edges and lettering before publishing.'
+      : 'Full photo preview. The sage frame will not be applied.';
+  }
+  function switchPreview(state, version) {
+    const draft = state.draft;
+    // Never change the bytes bound to an existing publication attempt.
+    if (!draft || draft.uncertain || !['draft', 'adjusting'].includes(state.phase)) return;
+    const url = URL.createObjectURL(version.blob);
+    URL.revokeObjectURL(draft.url);
+    Object.assign(draft, version, {url, operationId:crypto.randomUUID()});
+    state.phase = 'draft';
+    state.message = bookMessage(draft);
+    draw(state);
   }
   function resultFor(state, result, slot) {
     if (!result || (state.hero ? result.category : result.itemId) !== state.item.id
@@ -181,7 +468,8 @@
     if (!Array.isArray(urls) || urls.length !== 3 || urls.some(url => url != null && url !== '' && !imageURL(url))) {
       throw error('Could not confirm the current shop photos.', 'unavailable');
     }
-    return { ...result, imageUrl: urls[0], imageUrls: urls, eligible: result.eligible && result.published === true };
+    return { ...result, category: slot ? state.current.category : result.category,
+      imageUrl: urls[0], imageUrls: urls, eligible: result.eligible && result.published === true };
   }
   const currentUrl = state => state.current.imageUrls[state.slot - 1];
   const slotName = slot => slot === 1 ? 'Main photo' : 'Photo ' + slot;
@@ -205,15 +493,15 @@
   async function select(state, input, slot) {
     const file = input.files && input.files[0]; input.value = '';
     if (!file || state.slot !== slot || !['idle', 'draft', 'invalid'].includes(state.phase)) return;
-    state.phase = 'processing'; state.message = 'Preparing a smaller photo on this device…'; draw(state);
+    state.phase = 'processing'; state.message = isBook(state) ? 'Finding the cover edges on this device…' : 'Preparing a smaller photo on this device…'; draw(state);
     try {
-      const prepared = await api.resizeImage(file);
+      const prepared = await api.resizeImage(file, isBook(state));
       if (!prepared || !prepared.blob || prepared.blob.type !== 'image/jpeg' || !prepared.blob.size || prepared.blob.size > MAX_BYTES) {
         throw error('Could not prepare a photo small enough to upload.');
       }
       discard(state);
       state.draft = { ...prepared, slot, url: URL.createObjectURL(prepared.blob), operationId: crypto.randomUUID(), expectedImageUrl: currentUrl(state) };
-      state.phase = 'draft'; state.message = 'Preview only. Nothing has been uploaded yet.';
+      state.phase = 'draft'; state.message = bookMessage(state.draft);
     } catch (failure) {
       state.phase = state.draft ? 'draft' : 'idle';
       state.message = failure.code === 'invalid_argument' ? failure.message : 'Could not prepare that photo. Try another photo.';
@@ -286,6 +574,11 @@
     }
     if (state.phase === 'load_error') { button('Retry photo check', () => load(state), false, 'reload'); host.append(actions); return; }
     if (!state.current || !state.current.eligible || state.phase === 'loading') return;
+    if (state.phase === 'adjusting') {
+      adjustCover(state, button, status);
+      host.append(actions);
+      return;
+    }
     if (state.hero) {
       const images = element('div', undefined, 'homepage-images');
       preview(imageURL(currentUrl(state)) || homepage.get(state.item.id).photo, 'Current', images);
@@ -317,6 +610,9 @@
       positions.append(control);
     }
     host.append(positions);
+    if (isBook(state) && state.phase === 'idle') {
+      host.append(element('p', 'For a sage background, photograph one closed book from above. Leave a strip of plain tabletop around all four edges.', 'note'));
+    }
     if (imageURL(currentUrl(state))) preview(imageURL(currentUrl(state)), slotName(state.slot) + ' on ' + state.site);
     if (state.draft) preview(state.draft.url, slotName(state.draft.slot) + ' preview');
     const tip = state.draft
@@ -329,8 +625,93 @@
       : 'Select a photo to replace it. The main photo is the cover.';
     host.append(element('p', tip, 'note'));
   }
+  // Only used when a steward asks to correct an edge or framing is uncertain.
+  // Keep the previous preview intact until all four corners are accepted.
+  function adjustCover(state, button, status) {
+    const {book} = state.draft, {original} = book;
+    const corners = (book.points || [[.17,.1],[.83,.1],[.83,.9],[.17,.9]]).map(pair => [...pair]);
+    const stage = element('div', undefined, 'book-corners');
+    stage.style.aspectRatio = original.width + ' / ' + original.height;
+    stage.style.maxWidth = Math.min(440, 480 * original.width / original.height) + 'px';
+    const img = element('img');
+    img.alt = 'Set cover edges for ' + state.item.name;
+    img.draggable = false;
+    const url = URL.createObjectURL(original.blob);
+    img.onload = () => { URL.revokeObjectURL(url); apply.disabled = false; };
+    img.onerror = () => { URL.revokeObjectURL(url); status.textContent = 'Could not open this photo. Return to the preview and choose another.'; };
+    const ns = 'http://www.w3.org/2000/svg';
+    const overlay = document.createElementNS(ns, 'svg'), outline = document.createElementNS(ns, 'polygon');
+    overlay.setAttribute('viewBox', '0 0 100 100');
+    overlay.setAttribute('preserveAspectRatio', 'none');
+    overlay.setAttribute('aria-hidden', 'true');
+    outline.setAttribute('vector-effect', 'non-scaling-stroke');
+    overlay.append(outline);
+    stage.append(img, overlay);
+    state.host.append(stage);
+    const clamp = n => Math.min(1, Math.max(0, n));
+    ['Top left','Top right','Bottom right','Bottom left'].forEach((label, i) => {
+      const handle = element('button');
+      handle.type = 'button';
+      handle.setAttribute('aria-label', label + ' corner');
+      function place(x,y) {
+        corners[i] = [clamp(x),clamp(y)];
+        handle.style.left = 100 * corners[i][0] + '%';
+        handle.style.top = 100 * corners[i][1] + '%';
+        outline.setAttribute('points', corners.map(([x,y])=>[100*x,100*y].join(',')).join(' '));
+      }
+      place(...corners[i]);
+      handle.onpointerdown = e => { handle.setPointerCapture(e.pointerId); };
+      handle.onpointermove = e => {
+        if (!handle.hasPointerCapture(e.pointerId)) return;
+        const rect = stage.getBoundingClientRect();
+        place((e.clientX - rect.left)/rect.width, (e.clientY - rect.top)/rect.height);
+      };
+      handle.onkeydown = e => {
+        const delta = {ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[e.key];
+        if (!delta) return;
+        e.preventDefault();
+        const step = e.shiftKey ? .025 : .003;
+        place(corners[i][0] + delta[0]*step, corners[i][1] + delta[1]*step);
+      };
+      stage.append(handle);
+    });
+    const apply = button('Preview crop', async () => {
+      if (apply.disabled || state.phase !== 'adjusting') return;
+      apply.disabled = cancel.disabled = true;
+      try {
+        const source = element('canvas');
+        source.width = original.width; source.height = original.height;
+        source.getContext('2d', {willReadFrequently:true}).drawImage(img,0,0);
+        const points = corners.map(pair=>[...pair]);
+        const framed = await jpeg(window.GSBookCover.render(source, points));
+        if (!framed) throw error('Try a smaller photo.');
+        if (state.phase !== 'adjusting' || state.draft?.book !== book) return;
+        book.points = points; book.framed = framed;
+        switchPreview(state, framed);
+      } catch (_) {
+        status.textContent = 'Check all four corners. Keep them in order without crossing the edges.';
+        apply.disabled = cancel.disabled = false;
+      }
+    }, true, 'apply-frame');
+    apply.className = 'btn';
+    const cancel = button('Back to preview', () => {
+      state.phase = 'draft'; state.message = bookMessage(state.draft); draw(state);
+    }, false, 'cancel-frame');
+    img.src = url;
+  }
   function drawActions(state, actions, button) {
     const host = state.host;
+    if (state.phase === 'draft' && state.draft?.book && window.GSBookCover) {
+      const {original, framed} = state.draft.book;
+      const showingFrame = framed && state.draft.blob === framed.blob;
+      if (framed) button(showingFrame ? 'Use original' : 'Use sage frame',
+        () => switchPreview(state, showingFrame ? original : framed), false, 'toggle-frame');
+      button(framed ? 'Adjust corners' : 'Set corners', () => {
+        state.phase = 'adjusting';
+        state.message = 'Drag each marker to a corner of the book. You can also use the arrow keys.';
+        draw(state);
+      }, false, 'corners');
+    }
     if (state.phase === 'publishing') {
       const progress = element('progress'); progress.max = 100;
       progress.setAttribute('aria-label', 'Photo upload progress');

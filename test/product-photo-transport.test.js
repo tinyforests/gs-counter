@@ -18,7 +18,16 @@ async function fixture(options={}){
   const client={
     from(table){
       if(table==='store_products')return {
-        select(columns,opts){assert.equal(columns,'item_id,image_url,image_url_2,image_url_3');assert.equal(opts.count,'exact');return this},
+        select(columns,opts){
+          if(columns==='item_id,category'){
+            const filters={};
+            return {eq(k,v){filters[k]=v;return this},async maybeSingle(){
+              assert.equal(filters.published,true);
+              return {data:{item_id:options.wrongCategoryId||filters.item_id,category:options.category||'objects'}};
+            }};
+          }
+          assert.equal(columns,'item_id,image_url,image_url_2,image_url_3');assert.equal(opts.count,'exact');return this
+        },
         eq(name,value){assert.equal(name,'published');assert.equal(value,true);return this},
         order(key,opts){assert.equal(key,'item_id');assert.equal(opts.ascending,true);return this},
         range(start,end){assert.equal(end-start,499);return options.covers(start)}
@@ -114,6 +123,14 @@ async function fixture(options={}){
   }
   const ids=Array.from({length:438},(_,i)=>'00000000-0000-4000-8000-'+i.toString(16).padStart(12,'0'));
   const photoRow=id=>({item_id:id,eligible:true,published:true,image_url:null,image_url_2:null,image_url_3:null});
+  {
+    const b=await fixture({category:'books'});
+    assert.equal((await b.db.getStoreProductPhoto(itemId)).category,'books');
+    b.dom.window.close();
+    const wrong=await fixture({wrongCategoryId:operationId});
+    await assert.rejects(()=>wrong.db.getStoreProductPhoto(itemId),/verify this shop category/);
+    wrong.dom.window.close();
+  }
   {
     const f=await fixture({metadata:batch=>batch.map(id=>id===ids[301]?{...photoRow(id),image_url:'assets/a.jpg',image_url_2:'assets/b.jpg',image_url_3:'assets/c.jpg'}:photoRow(id)).reverse()});
     assert.equal((await f.db.getStoreProductPhotos([])).length,0);assert.equal(f.calls.length,0);
