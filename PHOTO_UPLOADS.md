@@ -1,5 +1,27 @@
 # Counter photos for the shop and Plants of Place
 
+## Shop homepage
+
+In **Stock → Shop homepage**, pick **Objects**, **Books** or **Tools**.
+Each panel shows the current picture. Use **Take photo** or **Choose photo**
+and check the preview alongside the current picture. Keep the subject near
+the centre so it fits the different screen crops. Tap **Publish photo** on the
+first change or **Replace photo** for a subsequent change. Wait for the
+confirmation, then reload the shop and check that slide.
+
+This changes only the selected homepage photograph. The category link, colours,
+copy, catalogue pictures, plant photos and inventory are independent.
+The shop keeps the original picture visible until the replacement loads.
+
+Apply `supabase/migrations/20261217002213_shop_hero_photos.sql` after the
+product photo migration and origin binding. The three category keys are
+`objects`, `books` and `tools`. Counter calls `store_get_hero_photos`,
+`store_prepare_hero_photo` and `store_publish_hero_photo` with an immutable
+JPEG in the public `shop-hero-photos` bucket. Before the first publication
+the expected URL is null. `shop_hero_photos()` exposes only the category and
+current published URL. Replaced files retain their original public URLs.
+Run `supabase/tests/shop_hero_photos_readiness.sql` on staging only.
+
 ## Plants of Place
 
 Go to **Stock → Plants → Needs photo** to find species without a studio photo.

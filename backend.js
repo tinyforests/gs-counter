@@ -258,6 +258,8 @@
   }
   const photoBucket = "store-product-photos";
   const plantPhotoBucket = "plant-species-photos";
+  const heroPhotoBucket = "shop-hero-photos";
+  const heroCategories = ["objects","books","tools"];
   const photoExtensions = {"image/jpeg":"jpg", "image/png":"png", "image/webp":"webp"};
   const photoUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   function photoError(error){
@@ -272,14 +274,23 @@
     try { return await atomicRpc(name,args,[]); }
     catch(e){ throw photoError(e); }
   }
-  function photoIntent(row,itemId,change,plant){
+  function validHeroUrl(url,categoryId){
+    if (url===null) return true;
+    const prefix=CFG.SUPABASE_URL.replace(/\/$/,"")+"/storage/v1/object/public/"+heroPhotoBucket+"/"+categoryId+"/";
+    return typeof url==="string" && url.startsWith(prefix) && url.endsWith(".jpg") && photoUuid.test(url.slice(prefix.length,-4));
+  }
+  function photoIntent(row,itemId,change,kind){
+    const plant=kind==="plant", hero=kind==="hero";
     const extension = photoExtensions[change.blob.type];
-    const bucket = plant ? plantPhotoBucket : photoBucket;
-    const path = `${plant ? change.speciesId : itemId}/${change.operationId}.${extension}`;
+    const bucket = hero ? heroPhotoBucket : plant ? plantPhotoBucket : photoBucket;
+    const path = `${hero ? change.categoryId : plant ? change.speciesId : itemId}/${change.operationId}.${extension}`;
     const url = `${CFG.SUPABASE_URL.replace(/\/$/,"")}/storage/v1/object/public/${bucket}/${path}`;
-    if (!row || (plant ? row.species !== itemId || row.species_id !== change.speciesId : row.item_id !== itemId)
+    const targetMatches = hero ? row?.category === itemId && row.category_id === change.categoryId
+      : plant ? row?.species === itemId && row.species_id === change.speciesId : row?.item_id === itemId;
+    if (!targetMatches || (hero && (!validHeroUrl(row.current_image_url,change.categoryId)
+        || (row.status==="published" && row.product_published && !row.current_image_url)))
       || row.operation_id !== change.operationId || row.bucket !== bucket
-      || (!plant && row.slot === undefined ? 1 : row.slot) !== change.slot
+      || (kind==="product" && row.slot === undefined ? 1 : row.slot) !== change.slot
       || row.path !== path || row.image_url !== url || row.content_type !== change.blob.type
       || Number(row.size_bytes) !== change.blob.size || row.expected_image_url !== (change.expectedImageUrl || null)
       || !["prepared","published"].includes(row.status) || typeof row.uploaded !== "boolean"
@@ -323,22 +334,46 @@
     }
     return ids.map(id=>photos.get(id));
   }
-  async function publishPhoto(itemId,change,onProgress=()=>{},plant=false){
+  // Coalesce the three simultaneous homepage reads. Refresh after a conflict
+  // or when reopening the page, with no long-lived copy of the current URLs.
+  let heroRequest = null;
+  async function getHeroPhoto(category){
+    if(!heroCategories.includes(category))throw photoError("Invalid homepage category.");
+    if(!heroRequest)heroRequest=photoRpc("store_get_hero_photos",{p_categories:heroCategories})
+      .finally(()=>{heroRequest=null;});
+    const rows=await heroRequest;
+    const matches=Array.isArray(rows) ? rows.filter(r=>r?.category===category) : [];
+    const row=matches[0];
+    if(matches.length!==1 || !photoUuid.test(row.category_id)
+        || rows.some(r=>r!==row && r?.category_id===row.category_id)
+        || typeof row.eligible!=="boolean" || typeof row.published!=="boolean"
+        || !validHeroUrl(row.image_url,row.category_id)){
+      throw photoError("Homepage photo details could not be verified. Try again.");
+    }
+    return {category,categoryId:row.category_id,imageUrl:row.image_url,eligible:row.eligible,published:row.published};
+  }
+  async function publishPhoto(itemId,change,onProgress=()=>{},kind="product"){
+    const plant=kind==="plant", hero=kind==="hero";
     const blob=change?.blob, slot=change?.slot===undefined ? 1 : change.slot;
-    if(![1,2,3].includes(slot))throw photoError("Invalid photo position.");
+    if(![1,2,3].includes(slot) || (hero && slot!==1))throw photoError("Invalid photo position.");
     change={...change,slot};
-    if(!validPhotoKey(itemId,plant) || (plant && (!photoUuid.test(change.speciesId) || blob?.type!=="image/jpeg"))
+    if(hero && (!heroCategories.includes(itemId) || !photoUuid.test(change.categoryId)
+        || blob?.type!=="image/jpeg" || !validHeroUrl(change.expectedImageUrl,change.categoryId))){
+      throw photoError("Invalid homepage photo. Check the slide and choose a JPEG.");
+    }
+    if((!hero && !validPhotoKey(itemId,plant)) || (plant && (!photoUuid.test(change.speciesId) || blob?.type!=="image/jpeg"))
       || !photoUuid.test(change?.operationId || "") || !blob
       || !photoExtensions[blob.type] || !(blob.size>0 && blob.size<=5*1024*1024)){
       throw photoError(plant ? "Invalid plant photo. Choose a JPEG under 5 MB." : "Invalid photo. Choose a JPEG, PNG or WebP under 5 MB.");
     }
     const args={p_operation_id:change.operationId,p_expected_image_url:change.expectedImageUrl || null,
       p_content_type:blob.type,p_size_bytes:blob.size};
-    const prepare=plant ? "store_prepare_plant_photo" : slot===1 ? "store_prepare_product_photo" : "store_prepare_gallery_photo";
-    args[plant ? "p_species" : "p_item_id"]=itemId;
+    const prepare=hero ? "store_prepare_hero_photo" : plant ? "store_prepare_plant_photo"
+      : slot===1 ? "store_prepare_product_photo" : "store_prepare_gallery_photo";
+    args[hero ? "p_category" : plant ? "p_species" : "p_item_id"]=itemId;
     if(plant || slot!==1)args.p_slot=slot;
     onProgress("preparing");
-    let intent=photoIntent(await photoRpc(prepare,args),itemId,change,plant);
+    let intent=photoIntent(await photoRpc(prepare,args),itemId,change,kind);
     if(intent.status!=="published" && !intent.uploaded){
       onProgress("uploading");
       let uploadError;
@@ -349,16 +384,18 @@
       if(uploadError){
         // The upload may have succeeded despite a lost reply. The same intent
         // checks the immutable object before any retry; never overwrite it.
-        intent=photoIntent(await photoRpc(prepare,args),itemId,change,plant);
+        intent=photoIntent(await photoRpc(prepare,args),itemId,change,kind);
         if(!intent.uploaded && intent.status!=="published")throw photoError(uploadError);
       }
     }
     if(intent.status!=="published"){
       onProgress("publishing");
-      intent=photoIntent(await photoRpc(plant ? "store_publish_plant_photo" : "store_publish_product_photo",{p_operation_id:change.operationId}),itemId,change,plant);
+      const publish=hero ? "store_publish_hero_photo" : plant ? "store_publish_plant_photo" : "store_publish_product_photo";
+      intent=photoIntent(await photoRpc(publish,{p_operation_id:change.operationId}),itemId,change,kind);
       if(intent.status!=="published")throw photoError("Photo publication could not be confirmed. Retry this photo.");
     }
-    const identity=plant ? {species:itemId,speciesId:change.speciesId} : {itemId};
+    const identity=hero ? {category:itemId,categoryId:change.categoryId}
+      : plant ? {species:itemId,speciesId:change.speciesId} : {itemId};
     return {...identity,slot,eligible:true,imageUrl:intent.current_image_url,published:intent.product_published===true,
       superseded:intent.current_image_url!==intent.image_url};
   }
@@ -468,10 +505,12 @@
     },
     getStoreProductPhotos: ids=>getPhotos(ids,false),
     async getStoreProductPhoto(itemId){return (await getPhotos([itemId],false))[0];},
-    publishStoreProductPhoto: (id,change,progress)=>publishPhoto(id,change,progress,false),
+    publishStoreProductPhoto: (id,change,progress)=>publishPhoto(id,change,progress,"product"),
     getPlantPhotos: names=>getPhotos(names,true),
     async getPlantPhoto(species){return (await getPhotos([species],true))[0];},
-    publishPlantPhoto: (species,change,progress)=>publishPhoto(species,change,progress,true),
+    publishPlantPhoto: (species,change,progress)=>publishPhoto(species,change,progress,"plant"),
+    getHeroPhoto,
+    publishHeroPhoto: (category,change,progress)=>publishPhoto(category,change,progress,"hero"),
     async listStoreOrders(filter){
       const rows=await atomicRpc("store_list_orders",{p_filter:filter},[]);
       if(!Array.isArray(rows)) throw new Error("The order list could not be verified. Refresh before preparing an order.");

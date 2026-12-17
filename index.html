@@ -264,13 +264,23 @@ label.field span,.stats span{font-family:var(--mono);font-size:11px;text-transfo
   .photo-queue-editor .btn{padding-inline:16px}
   .photo-queue-header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
   .photo-queue-header p{margin:0}
+  .homepage-photos{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,255px),1fr));gap:24px}
+  .homepage-photos .product-photos{margin:0;min-width:0}
+  .homepage-photos .note:empty{display:none}
+  .homepage-images{display:flex;gap:12px;align-items:start;max-width:410px}
+  .homepage-images figure{flex:1;min-width:0;margin:0}
+  .homepage-images figure+figure{flex:2}
+  .homepage-images img{width:100%;height:auto;max-height:none;aspect-ratio:1;object-fit:cover;object-position:center}
+  .homepage-photos .actions{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .wrap.wide .homepage-photos .actions .btn{font-size:15px;min-height:48px;padding:5px;min-width:0}
+  .homepage-photos .actions .btn:only-child{grid-column:1/-1}
 </style>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
 <script src="config.js"></script>
-<script src="backend.js?v=cf42b8b52723"></script>
+<script src="backend.js?v=2e8835a18655"></script>
 <script src="plant-species.js"></script>
 <script src="plant-picker.js"></script>
-<script src="product-photos.js?v=0fdcfed97561"></script>
+<script src="product-photos.js?v=3226c64680f5"></script>
 <script src="reports.js?v=5642505e84a5"></script>
 <script>
 window.addEventListener("error", e => {
@@ -614,7 +624,7 @@ window.addEventListener("error", e => {
       || (S.view === "stock" && ["nName", "nPrice", "nSize", "nPlantFind"].includes(focused));
     const typing = (S.studio && S.view === "sale" && (S.step === 1 || S.step === 3))
       || offList
-      || (S.view === "stock" && (S.stockMode === "count" || S.editItem))
+      || (S.view === "stock" && (S.stockMode === "count" || S.editItem || S.stockFilter === 'homepage'))
       || S.view === "note" || S.view === "newsletter" || S.view === "reports" || (S.view === "orders" && S.storeOrderEdit);
     if (typing) renderChrome(); else render();
   }
@@ -1516,6 +1526,44 @@ window.addEventListener("error", e => {
 
   function renderStock(){
     if (S.stockMode === "count") return renderStocktake();
+    if (!S.canWrite && S.stockFilter === 'homepage') S.stockFilter = 'all';
+
+    const plants = S.items.filter(i => i.scientificName);
+    const photoMode = photoFilter(S.stockFilter), plantPhotos = plantPhotoFilter(S.stockFilter);
+    const homepage = S.stockFilter === 'homepage';
+    const stockHeader = `
+      <h2>Stock${ONE_STUDIO ? "" : " at " + esc(studioName(S.studio))}</h2>
+      <div class="actions" style="margin:12px 0 18px" role="group" aria-label="Stock category">
+        <button class="chip" data-stock-filter="all" aria-pressed="${S.stockFilter === 'all'}">All items (${S.items.length})</button>
+        <button class="chip" data-stock-filter="plants" aria-pressed="${S.stockFilter === 'plants' || plantPhotos}">Plants (${plants.length})</button>
+        ${S.canWrite ? `<button class="chip" data-stock-filter="photos" aria-pressed="${S.stockFilter === 'photos'}">${S.stockFilter === 'plants' || plantPhotos ? 'Shop · ' : ''}In stock · needs photo</button>
+          <button class="chip" data-stock-filter="homepage" aria-pressed="${homepage}">Shop homepage</button>` : ''}
+      </div>`;
+    function wireFilters(){
+      $app.querySelectorAll('[data-stock-filter]').forEach(button => button.onclick = () => {
+        const next = button.dataset.stockFilter;
+        if ((photoMode || homepage) && next === S.stockFilter) return;
+        if (homepage || next === 'homepage' || (!(plantPhotos && plantPhotoFilter(next)) && (photoFilter(next) || photoMode))) {
+          S.itemQuery = ''; S.stockMode = null; photoQueue = null;
+        }
+        S.stockFilter = next; S.editItem = null; render();
+      });
+    }
+    if (homepage) {
+      const ready = window.GSProductPhotos && typeof S.db?.getHeroPhoto === 'function' && typeof S.db?.publishHeroPhoto === 'function';
+      $app.innerHTML = stockHeader + (ready ? `
+        <p class="lede">These three photos rotate on the shop homepage. Keep the subject near the centre so it stays in view on phones and wider screens.</p>
+        <div class="homepage-photos">
+          <section data-hero-photo="objects"></section>
+          <section data-hero-photo="books"></section>
+          <section data-hero-photo="tools"></section>
+        </div>` : '<p class="note">Refresh Counter to load the shop homepage photos.</p>');
+      wireFilters();
+      $app.querySelectorAll('[data-hero-photo]').forEach(host => window.GSProductPhotos.mount(host, {
+        hero: host.dataset.heroPhoto, canWrite: S.canWrite, db: S.db,
+      }));
+      return;
+    }
 
     const low = lowItems();
     const tracked = S.items.filter(i => onHand(i) !== null);
@@ -1523,8 +1571,6 @@ window.addEventListener("error", e => {
     const units = tracked.reduce((a,i) => a + onHand(i), 0);
     const lastCount = S.moves.find(m => m.type === "stocktake" && m.studio === S.studio);
 
-    const plants = S.items.filter(i => i.scientificName);
-    const photoMode = photoFilter(S.stockFilter), plantPhotos = plantPhotoFilter(S.stockFilter);
     const allSpecies = S.stockFilter === 'plantPhotos';
     const photoItems = plantPhotos ? plantPhotoCandidates() : photoMode ? photoCandidates() : [];
     if (photoMode) checkPhotos(photoItems,plantPhotos);
@@ -1545,13 +1591,7 @@ window.addEventListener("error", e => {
     const photoEmpty = allSpecies ? 'No matching species.' : q && missing.length ? 'No matching items need a photo.'
       : plantPhotos ? 'Every species has a studio photo.' : 'Every in-stock shop product has a photo.';
 
-    $app.innerHTML = `
-      <h2>Stock${ONE_STUDIO ? "" : " at " + esc(studioName(S.studio))}</h2>
-      <div class="actions" style="margin:12px 0 18px" role="group" aria-label="Stock category">
-        <button class="chip" data-stock-filter="all" aria-pressed="${S.stockFilter === 'all'}">All items (${S.items.length})</button>
-        <button class="chip" data-stock-filter="plants" aria-pressed="${S.stockFilter === 'plants' || plantPhotos}">Plants (${plants.length})</button>
-        ${S.canWrite ? `<button class="chip" data-stock-filter="photos" aria-pressed="${S.stockFilter === 'photos'}">${S.stockFilter === 'plants' || plantPhotos ? 'Shop · ' : ''}In stock · needs photo</button>` : ''}
-      </div>
+    $app.innerHTML = stockHeader + `
       ${S.canWrite && (S.stockFilter === 'plants' || plantPhotos) ? `<div role="group" aria-label="Plants of Place photos">
         <p class="note" style="margin-bottom:6px">Plants of Place photos</p>
         <div class="filters">
@@ -1610,14 +1650,7 @@ window.addEventListener("error", e => {
       ${S.downloads && tracked.length ? `<div class="actions"><button class="btn ghost wide" id="csv">Download stock as CSV</button></div>` : ""}`}`;
 
     const $find = document.getElementById("itemFind");
-    $app.querySelectorAll('[data-stock-filter]').forEach(button => button.onclick = () => {
-      const next = button.dataset.stockFilter;
-      if (photoMode && next === S.stockFilter) return;
-      if (!(plantPhotos && plantPhotoFilter(next)) && (photoFilter(next) || photoMode)) {
-        S.itemQuery = ''; S.stockMode = null; photoQueue = null;
-      }
-      S.stockFilter = next; S.editItem = null; render();
-    });
+    wireFilters();
     $find.oninput = () => {
       S.itemQuery = $find.value;
       if (photoMode) S.editItem = null;

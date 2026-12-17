@@ -3,6 +3,13 @@
   'use strict';
   const MAX_EDGE = 1600, MAX_BYTES = 1000000, MAX_INPUT_BYTES = 30 * 1024 * 1024;
   const states = new WeakMap();
+  // Match the shop's built-in slides. Only a published override is sent as
+  // the expected URL when replacing a photo. A default image is display-only.
+  const homepage = new Map([
+    ['objects', { name:'Objects', photo:'https://shop.gardenerandson.com/assets/editorial-stork.jpeg' }],
+    ['books', { name:'Books', photo:'https://shop.gardenerandson.com/assets/editorial-garden-books.jpg' }],
+    ['tools', { name:'Tools', photo:'https://etusezzqkjvbyackadag.supabase.co/storage/v1/object/public/store-product-photos/9c97b3ac-2d1d-516f-ac5a-65ce27f09712/8c8c0a7a-89b1-4680-8b70-49a558c4d261.jpg' }],
+  ]);
   const error = (message, code = 'invalid_argument') => Object.assign(new Error(message), { code });
 
   function imageURL(value) {
@@ -63,10 +70,11 @@
     state.draft = null;
   }
   function resultFor(state, result, slot) {
-    if (!result || (state.plant ? result.species : result.itemId) !== state.item.id
+    if (!result || (state.hero ? result.category : state.plant ? result.species : result.itemId) !== state.item.id
+        || (state.hero && slot && result.categoryId !== state.current.categoryId)
         || (state.plant && slot && result.speciesId !== state.current.speciesId)
         || typeof result.eligible !== 'boolean' || typeof result.published !== 'boolean'
-        || (slot && (!state.plant && result.slot === undefined ? 1 : result.slot) !== slot)
+        || (slot && (!state.plant && !state.hero && result.slot === undefined ? 1 : result.slot) !== slot)
         || (result.imageUrl !== null && result.imageUrl !== '' && !imageURL(result.imageUrl))) {
       throw error('Could not confirm the current shop photo.', 'unavailable');
     }
@@ -87,7 +95,9 @@
       state.current = resultFor(state, await state.db[state.read](state.item.id));
       while (state.slot > 1 && !state.current.imageUrls[state.slot - 2]) state.slot--;
       state.phase = 'idle';
-      state.message = state.current.eligible ? '' : state.plant
+      state.message = state.current.eligible ? '' : state.hero
+        ? 'This slide is unavailable. No homepage photos were changed.'
+        : state.plant
         ? 'This scientific name is not on Plants of Place. No photos were changed.'
         : 'Photos can be published only for existing active products in the shop. This item has not been changed.';
     } catch (_) {
@@ -120,6 +130,7 @@
     state.phase = 'publishing'; state.progress = null; state.message = 'Publishing photo. Keep this page open…'; draw(state);
     try {
       const result = resultFor(state, await state.db[state.write](state.item.id, {
+        ...(state.hero ? { categoryId: state.current.categoryId } : {}),
         ...(state.plant ? { speciesId: state.current.speciesId } : {}),
         slot: draft.slot, blob: draft.blob, operationId: draft.operationId, expectedImageUrl: draft.expectedImageUrl,
       }, value => {
@@ -133,8 +144,10 @@
         ? 'Your earlier photo was saved, but this item is no longer published on ' + state.site + '.'
         : result.superseded
         ? 'Your earlier photo was published, but another steward has since replaced it. The current photo is shown below.'
+        : state.hero
+        ? 'Photo published. Customers will see the new ' + state.item.name + ' photo when they next open the shop.'
         : 'Photo published to ' + state.site + '. Customers will see it when the catalogue next loads.';
-      if (result.published) {
+      if (result.published && !state.hero) {
         const target = state.plant ? { species: state.item.id } : { itemId: state.item.id };
         window.dispatchEvent(new CustomEvent(state.plant ? 'gs-plant-photo-published' : 'gs-product-photo-published', {
           detail: { ...target, slot: draft.slot, imageUrl: result.imageUrls[draft.slot - 1] },
@@ -142,9 +155,9 @@
       }
     } catch (failure) {
       if (failure.code === 'conflict') {
-        state.phase = 'conflict'; state.message = 'This listing or its photo changed while you were working. Reload the current photo, then choose again. Your photo has not replaced the newer one.';
+        state.phase = 'conflict'; state.message = (state.hero ? 'This slide' : 'This listing or its photo') + ' changed while you were working. Reload the current photo, then choose again. Your photo has not replaced the newer one.';
       } else if (failure.code === 'invalid_argument' && !draft.uncertain) {
-        state.phase = 'invalid'; state.message = 'The photo could not be published. Cancel this preview and choose another photo, or ask Tyson to check the listing.';
+        state.phase = 'invalid'; state.message = 'The photo could not be published. Cancel this preview and choose another photo, or ask Tyson to check the ' + (state.hero ? 'slide.' : 'listing.');
       } else {
         draft.uncertain = true;
         state.phase = 'uncertain'; state.message = 'Could not confirm whether the photo was published. Retry this same photo to check the result; do not start another upload yet.';
@@ -156,7 +169,7 @@
     const host = state.host;
     if (!host || !host.isConnected) return;
     host.replaceChildren(); host.className = 'product-photos';
-    const title = state.plant ? 'Plants of Place photos' : 'Shop photos';
+    const title = state.hero ? state.item.name : state.plant ? 'Plants of Place photos' : 'Shop photos';
     host.setAttribute('aria-label', title);
     host.setAttribute('aria-busy', String(['loading', 'processing', 'publishing'].includes(state.phase)));
     host.append(element('h3', title));
@@ -167,14 +180,24 @@
       if (name) b.dataset.photoAction = name;
       b.onclick = handler; actions.append(b); return b;
     }
-    function preview(url, caption) {
+    function preview(url, caption, parent = host) {
       const figure = element('figure'); const img = element('img');
-      img.src = url; img.alt = caption + ': ' + state.item.name;
-      img.referrerPolicy = 'no-referrer'; figure.append(img, element('figcaption', caption)); host.append(figure);
+      img.referrerPolicy = 'no-referrer'; img.alt = caption + ': ' + state.item.name;
+      img.src = url; figure.append(img, element('figcaption', caption)); parent.append(figure);
     }
     if (state.phase === 'load_error') { button('Retry photo check', () => load(state), false, 'reload'); host.append(actions); return; }
     if (!state.current || !state.current.eligible || state.phase === 'loading') return;
-    const urls = state.current.imageUrls;
+    if (state.hero) {
+      const images = element('div', undefined, 'homepage-images');
+      preview(imageURL(currentUrl(state)) || homepage.get(state.item.id).photo, 'Current', images);
+      if (state.draft) preview(state.draft.url, 'Preview', images);
+      host.append(images);
+      if (state.draft) host.append(element('p', 'Publishing changes only the ' + state.item.name + ' slide on the shop homepage.', 'note'));
+    } else drawGallery(state, preview);
+    drawActions(state, actions, button);
+  }
+  function drawGallery(state, preview) {
+    const host = state.host, urls = state.current.imageUrls;
     const positions = element('div', undefined, 'filters');
     positions.setAttribute('role', 'group'); positions.setAttribute('aria-label', 'Choose a ' + state.subject + ' photo');
     for (let slot = 1; slot <= 3; slot++) {
@@ -206,6 +229,9 @@
       : !urls[2] ? 'Select Photo 3 to add a third view. The main photo stays on the cover.'
       : 'Select a photo to replace it. The main photo is the cover.';
     host.append(element('p', tip, 'note'));
+  }
+  function drawActions(state, actions, button) {
+    const host = state.host;
     if (state.phase === 'publishing') {
       const progress = element('progress'); progress.max = 100;
       progress.setAttribute('aria-label', 'Photo upload progress');
@@ -233,19 +259,21 @@
     host.append(actions);
   }
 
-  function mount(host, { item, species, canWrite, db }) {
+  function mount(host, { item, species, hero, canWrite, db }) {
     if (!host) return;
     host.replaceChildren();
     // Botanical identities are always explicit. A plant size can never reach
     // the shop RPC or borrow a draft attached to another species.
     const plant = typeof species === 'string' && !!species.trim();
-    const read = plant ? 'getPlantPhoto' : 'getStoreProductPhoto';
-    const write = plant ? 'publishPlantPhoto' : 'publishStoreProductPhoto';
+    if (hero !== undefined && (!homepage.has(hero) || plant || item)) { host.hidden = true; return; }
+    const read = hero ? 'getHeroPhoto' : plant ? 'getPlantPhoto' : 'getStoreProductPhoto';
+    const write = hero ? 'publishHeroPhoto' : plant ? 'publishPlantPhoto' : 'publishStoreProductPhoto';
+    if (hero) item = { id:hero, name:homepage.get(hero).name };
     if (plant) item = { id:species, name:species };
     if (!canWrite || !item || item.archived || item.scientificName || item.plantSize || !db
         || typeof db[read] !== 'function' || typeof db[write] !== 'function') { host.hidden = true; return; }
     host.hidden = false;
-    const identity = (plant ? 'species:' : 'item:') + item.id;
+    const identity = (hero ? 'homepage:' : plant ? 'species:' : 'item:') + item.id;
     let items = states.get(db); if (!items) { items = new Map(); states.set(db, items); }
     // Reclaim completed editors; never discard a selected or uncertain upload.
     for (const [key, old] of items) {
@@ -253,8 +281,9 @@
     }
     let state = items.get(identity);
     if (!state) {
-      state = { host, db, item, plant, read, write, subject: plant ? 'plant' : 'shop',
-        site: plant ? 'Plants of Place' : 'the shop', slot: 1, phase: 'loading', message: '', current: null, draft: null };
+      state = { host, db, item, plant, hero, read, write, subject: hero ? 'homepage' : plant ? 'plant' : 'shop',
+        site: hero ? 'the shop homepage' : plant ? 'Plants of Place' : 'the shop',
+        slot: 1, phase: 'loading', message: '', current: null, draft: null };
       items.set(identity, state); load(state);
     } else {
       state.host = host; state.item = item;
