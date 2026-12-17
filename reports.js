@@ -5,9 +5,31 @@
   const dateParts = new Intl.DateTimeFormat('en-AU', { timeZone: ZONE, year: 'numeric', month: '2-digit', day: '2-digit' });
   const timeFormat = new Intl.DateTimeFormat('en-AU', { timeZone: ZONE, hour: 'numeric', minute: '2-digit' });
   const money = cents => (cents / 100).toLocaleString('en-AU', { style: 'currency', currency: 'AUD' });
-  function today() {
-    const parts = Object.fromEntries(dateParts.formatToParts(new Date()).map(p => [p.type, p.value]));
+  function businessDay(at) {
+    const parts = Object.fromEntries(dateParts.formatToParts(at).map(p => [p.type, p.value]));
     return `${parts.year}-${parts.month}-${parts.day}`;
+  }
+  const today = () => businessDay(Date.now());
+  // Before this Melbourne cutover staff counted buyers manually. A completed
+  // sale is already persisted once with a server timestamp and unique ID.
+  // Never write another visit on a payment retry, receipt view or restore.
+  const automaticVisitsFrom = Date.parse('2026-12-17T12:25:00+11:00');
+  const counterMethods = new Set(['card','cash','square','invoice','transfer','stripe']);
+  const buyer = sale => !sale.voided && counterMethods.has(sale.method);
+  function countsAsVisit(sale) {
+    return buyer(sale) && Number(sale.createdAt) >= automaticVisitsFrom;
+  }
+  function buyersToday(sales,studio,day) {
+    const ids = new Set();
+    let automatic = 0;
+    for (const sale of sales) {
+      const at = Number(sale.createdAt);
+      if (sale.studio !== studio || !buyer(sale) || !Number.isSafeInteger(at) || ids.has(sale.id)) continue;
+      if (businessDay(at) !== day) continue;
+      ids.add(sale.id);
+      if (countsAsVisit(sale)) automatic++;
+    }
+    return { sold:ids.size, automatic };
   }
   function ordinal(value) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(value || '')) return NaN;
@@ -72,6 +94,8 @@
       day = end + 1;
     }
     for (const visit of state.data.visits) byDay.get(visit.day).visitors++;
+    // Foot traffic is independent of the selected sales channel.
+    for (const sale of state.data.sales) if (countsAsVisit(sale)) byDay.get(sale.day).visitors++;
     for (const note of state.data.notes) byDay.get(note.day).notes++;
     for (const sale of sales) if (!sale.voided) {
       const group = byDay.get(sale.day); group.sales++; group.amount += cents(sale.total);
@@ -124,6 +148,7 @@
     if (!validRange(range)) { state.error = 'Choose valid From and To dates, with From on or before To.'; draw(state); return; }
     if (state.loading && sameRange(state.requested, range)) return;
     const generation = ++state.generation;
+    state.dirty = false;
     state.requested = { ...range }; state.loading = true; state.error = ''; state.exportMessage = ''; draw(state);
     try {
       const response = await state.db.getReports({ ...range });
@@ -182,10 +207,11 @@
     const sales=filteredSales(state),live=sales.filter(s=>!s.voided),notes=filteredNotes(state),groups=summaries(state,sales);
     const total=live.reduce((sum,s)=>sum+cents(s.total),0),invoices=live.filter(s=>s.method==='invoice');
     const totals=el('div',undefined,'reports-totals');
-    for (const [key,value,label] of [['visitors',state.data.visits.length,'Visitors recorded'],['sales',live.length,'Recorded sales'],['amount',money(total),'Recorded amount · AUD'],['notes',state.data.notes.length,'Notes & requests']]) {
+    const visitors=groups.reduce((count,group)=>count+group.visitors,0);
+    for (const [key,value,label] of [['visitors',visitors,'Visitors recorded'],['sales',live.length,'Recorded sales'],['amount',money(total),'Recorded amount · AUD'],['notes',state.data.notes.length,'Notes & requests']]) {
       const card=el('div');card.dataset.reportTotal=key;card.append(el('strong',String(value)),el('span',label));totals.append(card);
     }
-    host.append(totals,el('p',`Visitor counts are manual entries. The sales-channel filter affects sales only; notes search and filters do not change these totals. Voided sales are excluded from amounts and counts.${invoices.length?' Includes '+invoices.length+' invoice record'+(invoices.length===1?'':'s')+' totalling '+money(invoices.reduce((sum,s)=>sum+cents(s.total),0))+'. Invoices are pay later; they do not confirm payment was collected.':''} Recorded amounts are not a reconciliation of cash collected, payments or refunds.`,'note'));
+    host.append(totals,el('p',`Visitors include manual entries plus one buyer per in-studio sale from 12:25 pm Melbourne time on 17 December 2026. Online orders and voided sales add no visitors. The channel filter changes sales totals only.${invoices.length?' Includes '+invoices.length+' invoice record'+(invoices.length===1?'':'s')+' totalling '+money(invoices.reduce((sum,s)=>sum+cents(s.total),0))+'. Invoices are pay later; they do not confirm payment was collected.':''} Recorded amounts are not a reconciliation of cash collected, payments or refunds.`,'note'));
     const sections=el('div',undefined,'reports-actions');sections.setAttribute('role','group');sections.setAttribute('aria-label','Report details');
     for(const [key,label] of [['summary','Summary'],['sales','Sales'],['notes','Notes']]){
       const b=button(label,()=>{state.section=key;draw(state)},'section-'+key);b.setAttribute('aria-pressed',String(state.section===key));b.setAttribute('aria-controls','gsReportSection-'+key);sections.append(b);
@@ -230,7 +256,15 @@
     if(!db||typeof db.getReports!=='function'){host.replaceChildren(el('p','Reports are not available in this version of Counter. Refresh the page or ask Tyson for help.'));return}
     let state=states.get(db);
     if(!state){const dates=preset('month');state={host,db,studios,downloads,draft:{...dates,studio:currentStudio||'all'},applied:null,requested:null,data:null,loading:false,generation:0,error:'',exportMessage:'',group:'day',channel:'all',section:'summary',notesSearch:'',noteType:'all',noteStatus:'all',summaryLimit:PAGE,salesLimit:PAGE,notesLimit:PAGE};states.set(db,state);fetchReport(state,{...state.draft})}
-    else{state.host=host;state.studios=studios;state.downloads=downloads;draw(state)}
+    else{
+      state.host=host;state.studios=studios;state.downloads=downloads;
+      if(state.dirty && state.applied && !state.loading)fetchReport(state,{...state.applied});
+      else draw(state);
+    }
   }
-  window.GSReports={mount};
+  function invalidate(db) {
+    const state=states.get(db);
+    if(state)state.dirty=true;
+  }
+  window.GSReports={mount,invalidate,businessDay,buyersToday};
 })();

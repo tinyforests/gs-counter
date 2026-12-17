@@ -12,6 +12,13 @@ thumbnail for every matching pot size. Botanical reference illustrations
 stay on Plants of Place and do not count as studio photos. Use **Refresh
 photos** to see changes made on another device without closing the editor.
 
+## New sale
+
+The same main photo appears beside each pictured item in the item list,
+basket and payment summary. Tap the photo or name in the list to add the
+item. Check the tag and pot size, as several sizes may share a photo.
+Items without a photo remain available by name and tag.
+
 ## Shop homepage
 
 In **Stock → Shop homepage**, pick **Objects**, **Books** or **Tools**.

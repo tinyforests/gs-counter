@@ -12,7 +12,15 @@ do not discard report filters or half-typed searches.
 
 ## What the numbers mean
 
-- Visitors are manually recorded visits, not unique people or purchasers.
+- From 12:25 pm Melbourne time on 17 December 2026, each completed in-studio
+  sale counts one visitor, including a sale recorded as an invoice. A basket
+  of several items still counts once. Online orders and reservations add
+  nothing. Voiding the sale removes that visitor and restoring it brings
+  them back. Earlier dates and sales keep their original manual counts.
+- Use **+1** for each companion or visitor who leaves without buying.
+  If you already tapped **+1** for a buyer, **−** undoes the most recent
+  manual entry for that studio today. Two separate sales for the same
+  customer count twice.
 - Recorded sales exclude voided records. Invoice sales can be unpaid; these
   totals are not payment settlements or a refund-adjusted accounting report.
 - New online shop purchases already have sales records. They are not counted a
@@ -36,6 +44,11 @@ Melbourne midnight after `to`. Their returned `day` is derived from that
 timestamp in `Australia/Melbourne`, including daylight saving. This covers old
 sales whose optional stored `day` is missing. Visits and notes use their
 recorded date fields.
+
+Automatic visitors are derived from recorded sales by sale ID. No additional
+visit is written at checkout. The same rule applies to the front screen,
+the headline visitor total, period summaries and summary CSV. The sales
+channel filter leaves foot traffic unchanged.
 
 Each table is read with the signed-in Supabase client under the existing steward
 RLS policies. The query uses a fixed field projection, unchanged date/studio

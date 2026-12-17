@@ -40,28 +40,36 @@
     const kind = node.dataset.thumb;
     const src = urls.length && coverURL(urls[0], kind);
     if (urls.length && !src) status = 'error';
-    const label = { pending:'Checking photo', empty:kind === 'plant' ? 'No studio photo' : 'No photo',
-      unlisted:'Not listed online', error:'Photo unavailable', broken:'Photo saved, preview unavailable',
-      photo:urls.length + (urls.length === 1 ? ' photo' : ' photos') }[status];
     node.dataset.state = status;
-    node.title = label;
-    node.setAttribute('aria-label', label);
     node.replaceChildren();
-    delete node.dataset.count;
+    // At checkout the name and tag identify the item. Keep missing covers,
+    // photo counts and upload status out of the steward's way.
+    const decorative = node.getAttribute('aria-hidden') === 'true';
+    if (decorative) {
+      node.hidden = status !== 'photo';
+      if (node.hidden) return;
+    } else {
+      const label = { pending:'Checking photo', empty:kind === 'plant' ? 'No studio photo' : 'No photo',
+        unlisted:'Not listed online', error:'Photo unavailable', broken:'Photo saved, preview unavailable',
+        photo:urls.length + (urls.length === 1 ? ' photo' : ' photos') }[status];
+      node.title = label;
+      node.setAttribute('aria-label', label);
+      delete node.dataset.count;
+    }
     if (status === 'empty') {
       node.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h4l2-3h6l2 3h4v13H3Z"/><circle cx="12" cy="13" r="4"/></svg>';
     } else if (status === 'photo') {
       const img = new Image();
       img.alt = ''; img.loading = 'lazy'; img.decoding = 'async'; img.referrerPolicy = 'no-referrer';
       img.onerror = () => { if (img.parentNode === node) paintThumb(node, 'broken'); };
-      if (urls.length > 1) node.dataset.count = String(urls.length);
+      if (!decorative && urls.length > 1) node.dataset.count = String(urls.length);
       node.append(img);
       img.src = src;
     }
   }
 
-  // Cache per Stock visit. Group identical species across pot sizes. Patch
-  // the thumbnails alone so delayed reads never rebuild an open editor.
+  // Cache per Stock or Sale visit. Group identical species across pot sizes.
+  // Patch only thumbnails so delayed reads never rebuild a form.
   let stock = null;
   function resetThumbnails() { stock = null; }
   function paintGroup(group, id) {
@@ -77,13 +85,14 @@
     group.edits.set(id, state.current.eligible ? state.current.imageUrls.filter(Boolean) : null);
     paintGroup(group, id);
   }
-  function mountThumbnails(root, db, queue) {
+  function mountThumbnails(root, db, queue, { decorative = false } = {}) {
     if (!db?.getStockPhotoIndex) return;
     const group = kind => ({ kind, nodes:new Map(), edits:new Map() });
     if (stock?.db !== db) stock = { db, plant:group('plant'), shop:group('shop') };
     const visit = stock;
     for (const g of [visit.plant, visit.shop]) g.nodes.clear();
     for (const node of root.querySelectorAll('[data-thumb]')) {
+      if (decorative) node.setAttribute('aria-hidden', 'true');
       const g = visit[node.dataset.thumb], id = node.dataset.key;
       if (!g.nodes.has(id)) g.nodes.set(id, []);
       g.nodes.get(id).push(node);

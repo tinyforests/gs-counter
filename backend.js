@@ -68,11 +68,11 @@
   const subs  = { items: [], sales: [], movements: [], customers: [], daily_history: [], visits: [], notes: [], plant_online_orders: [], plant_cart_orders: [] };
   const QUERY = {
     items:     q => q.order("sku", { ascending: true }).order("id", { ascending: true }),
-    sales:     q => q.order("created_ms", { ascending: false }).limit(500),
+    sales:     q => q.order("created_ms", { ascending: false }).order("id", { ascending: false }).limit(500),
     movements: q => q.order("at_ms", { ascending: false }).limit(100),
     customers: q => q.order("name", { ascending: true }).limit(1000),
     daily_history: q => q.order("day", { ascending: false }).limit(1000),
-    visits: q => q.order("at_ms", { ascending: false }).limit(2000),
+    visits: q => q.order("at_ms", { ascending: false }).order("id", { ascending: false }).limit(2000),
     notes:  q => q.order("at_ms", { ascending: false }).limit(300),
     plant_cart_orders: q => q.eq("status", "paid").eq("stripe_livemode", true).order("paid_at", { ascending: false }).limit(100),
     plant_online_orders: q => q.eq("status", "paid").eq("stripe_livemode", true).order("paid_at", { ascending: false }).limit(100),
@@ -80,7 +80,39 @@
   const snapshot = table => ({ docs: cache[table].map(d => ({ id: d.id, data: () => d })) });
 
   const fetchVersions = {};
-  async function fetchRows(table){
+  async function fetchActivity(table,version){
+    const page = () => QUERY[table](sb.from(table).select("*"));
+    const first = await page();
+    // The Data API can cap our 2,000-visit request at 1,000. Keep the normal
+    // history window unless a full page ends within today's Melbourne date.
+    const cap = table === "sales" ? 500 : 1000;
+    if(first.error || !Array.isArray(first.data) || first.data.length < cap)return first;
+    const field = table === "sales" ? "created_ms" : "at_ms";
+    const today = reportBusinessDate(Date.now());
+    const start = reportBusinessDayStart(today.ordinal);
+    const oldest = first.data[first.data.length-1];
+    if(Number(oldest[field]) < start && !(table === "visits" && oldest.day === today.day))return first;
+
+    // Continue strictly before (timestamp, UUID). New records cannot shift
+    // the page boundary. A failed or stale read never publishes a partial day.
+    const rows = [], seen = new Set();
+    let batch = first, time = Infinity, id;
+    while(fetchVersions[table] === version){
+      if(batch.error || !Array.isArray(batch.data))return batch;
+      for(const row of batch.data){
+        const ms = Number(row[field]);
+        if(!Number.isSafeInteger(ms) || !photoUuid.test(row.id) || seen.has(row.id)
+          || ms > time || (ms === time && row.id >= id))throw new Error("Invalid activity page");
+        rows.push(row); seen.add(row.id); time = ms; id = row.id;
+      }
+      if(batch.data.length < cap)return { data: rows, error: null };
+      const next = page().or(`${field}.lt.${time},and(${field}.eq.${time},id.lt.${id})`);
+      batch = await (table === "sales" ? next.gte(field,start) : next.eq("day",today.day));
+    }
+    return { data: null, error: new Error("Superseded activity snapshot") };
+  }
+  async function fetchRows(table,version){
+    if (table === "sales" || table === "visits") return fetchActivity(table,version);
     if (table !== "items") return await QUERY[table](sb.from(table).select("*"));
     // Keep each request below the Data API's row limit. Include archived items
     // so their tag numbers cannot be reused. Only publish a complete snapshot.
@@ -95,7 +127,7 @@
   async function refetch(table){
     const version = fetchVersions[table] = (fetchVersions[table] || 0) + 1;
     let result;
-    try { result = await fetchRows(table); }
+    try { result = await fetchRows(table,version); }
     catch (error) { result = { data: null, error }; }
     if (fetchVersions[table] !== version) return;
     const { data, error } = result;

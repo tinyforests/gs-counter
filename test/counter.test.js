@@ -68,8 +68,12 @@ const sbClient={from, async rpc(name,args){
 const html=fs.readFileSync(path+'index.html','utf8')
   .replace(/<script src="https:\/\/cdn[^"]*"><\/script>/,'')
   .replace('<script src="config.js"></script>','')
+  .replace(/<script src="reports\.js(?:\?[^"\s]*)?"><\/script>/,()=>'<script>'+fs.readFileSync(path+'reports.js','utf8')+'</script>')
   .replace(/<script src="backend\.js(?:\?[^"\s]*)?"><\/script>/,'<script>'+fs.readFileSync(path+'backend.js','utf8')+'</script>');
 const dom=new JSDOM(html,{runScripts:'dangerously',pretendToBeVisual:true,url:'https://counter.gardenerandson.com/',beforeParse(w){
+  // Pin the sale to a trading day after automatic visitor counting starts.
+  const RealDate=w.Date, now=RealDate.parse('2026-12-18T02:00:00Z');
+  w.Date=class extends RealDate{constructor(...args){super(...(args.length?args:[now]))}static now(){return now}};
   w.GS_CONFIG={SUPABASE_URL:'x',SUPABASE_ANON_KEY:'y',REQUIRE_SIGN_IN:true,STUDIOS:[{id:'mont-albert',name:'Mont Albert',addr:'2 Churchill Street'},{id:'hawthorn',name:'Hawthorn',addr:'140 Auburn Road'}]};
   w.supabase={createClient:()=>sbClient};
   w.crypto={randomUUID:()=>'id-'+Math.random().toString(36).slice(2,10)};
@@ -142,6 +146,17 @@ const S_email=doc=>{const i=doc.getElementById('email');return i?(i.value||'(bla
     console.log('5a mailto to:', (W.__mailto||'').slice(0,40));
     console.log('5b receipt:\n'+m.split('\n').map(l=>'    '+l).join('\n')); }
   console.log('5c', q('h1').textContent, '| sale row:', JSON.stringify(T.sales[0]));
+  q('#again').click(); await wait(50);
+  assert.equal(q('.daystrip .num').textContent,'1','Retry and receipt count the sale once');
+  assert.equal(T.visits.length,0,'Sales never insert a second, manual visitor');
+  assert.equal(q('#visitUndo'),null,'Cannot undo a buyer with the manual button');
+  const repeatedSalesSnapshot=async()=>{listeners.forEach(l=>l('sales'));await wait(80)};
+  await repeatedSalesSnapshot();
+  assert.equal(q('.daystrip .num').textContent,'1');
+  T.sales[0].voided=true;await repeatedSalesSnapshot();
+  assert.equal(q('.daystrip .num').textContent,'0','Void removes the buyer');
+  T.sales[0].voided=false;await repeatedSalesSnapshot();
+  assert.equal(q('.daystrip .num').textContent,'1','Restoring counts the buyer once');
   // stock: stocktake then receive
   d.querySelector('[data-view="stock"]').click(); await wait(60);
   d.getElementById('startCount').click(); await wait(40);
@@ -217,16 +232,17 @@ const S_email=doc=>{const i=doc.getElementById('email');return i?(i.value||'(bla
   }
   console.log('20 day strip on the front page:', !!d.getElementById('visitAdd'));
   assert.ok(d.getElementById('visitAdd'));
+  assert.equal(q('.daystrip .num').textContent,'2','Two recorded sales at this studio');
   d.getElementById('visitAdd').click(); await wait(120);
   d.getElementById('visitAdd').click(); await wait(120);
   d.getElementById('visitAdd').click(); await wait(120);
-  assert.equal(T.visits.length,3); assert.equal(d.querySelector('.daystrip .num').textContent,'3');
+  assert.equal(T.visits.length,3); assert.equal(d.querySelector('.daystrip .num').textContent,'5');
   // every tap is stamped with the studio this device is set to and who tapped it
   assert.ok(T.visits.every(v=>v.steward_email==='michele@gardenerandson.com' && v.day && v.studio));
   assert.equal(new Set(T.visits.map(v=>v.studio)).size,1);
   console.log('21 after three taps:', T.visits.length, '| shown:', d.querySelector('.daystrip .num').textContent);
   d.getElementById('visitUndo').click(); await wait(150);
-  assert.equal(T.visits.length,2); assert.equal(d.querySelector('.daystrip .num').textContent,'2');
+  assert.equal(T.visits.length,2); assert.equal(d.querySelector('.daystrip .num').textContent,'4');
   console.log('22 after undo:', T.visits.length, '| shown:', d.querySelector('.daystrip .num').textContent);
 
   d.getElementById('goNote').click(); await wait(60);

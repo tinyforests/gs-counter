@@ -15,6 +15,7 @@ function boot({response=empty(),getReports,now='2026-10-04T13:30:00Z'}={}){
   w.eval(source);
   const b={dom,w,d:w.document,host:w.document.getElementById('reports'),calls:[],downloads:[]};
   const db={getReports:async range=>{b.calls.push({...range});return getReports?getReports(range,b.calls.length):response}};
+  b.invalidate=()=>w.GSReports.invalidate(db);
   const options={db,studios:[{id:'hawthorn',name:'Hawthorn'},{id:'mont-albert',name:'Mont Albert (closed)'}],currentStudio:'hawthorn',downloads:{save:async file=>b.downloads.push(file)}};
   b.action=name=>b.host.querySelector(`[data-report-action="${name}"]`);
   b.input=(name,value,event='input')=>{const input=b.host.querySelector(`[name="${name}"]`);input.value=value;input.dispatchEvent(new w.Event(event,{bubbles:true}));return input};
@@ -63,6 +64,32 @@ function boot({response=empty(),getReports,now='2026-10-04T13:30:00Z'}={}){
     b.select('channel','studio');assert.equal(b.total('sales'),'2');assert.equal(b.total('amount'),'$0.30');assert.equal(b.total('visitors'),'1');
     b.select('channel','online');assert.equal(b.total('sales'),'1');assert.equal(b.total('amount'),'$5.00');assert.equal(b.total('visitors'),'1');
     b.select('channel','all');b.apply('2026-10-05','2026-10-05','all');await b.ready();assert.equal(b.total('sales'),'4');assert.equal(b.total('amount'),'$55.30');assert.equal(b.total('visitors'),'2');b.dom.window.close();checks++;
+  }
+  // The same sale-derived visitors must appear in the day strip, totals and CSV.
+  {
+    const day='2026-12-17',next='2026-12-18',cut=Date.parse('2026-12-17T01:25:00Z');
+    const first=sale('basket',day,20,{createdAt:cut,method:'square',lines:[{name:'Plant',qty:4}],itemCount:4});
+    const data={sales:[sale('earlier',day,10,{createdAt:cut-1}),first,
+      sale('online',day,7,{method:'square-online'}),sale('other',day,4,{studio:'mont-albert'}),
+      sale('void',day,7,{voided:true}),sale('next',next,8,{method:'invoice',createdAt:Date.parse('2026-12-17T13:00:00Z')})],
+      visits:[visit('companion',day)],notes:[]};
+    const b=boot({response:data,now:'2026-12-18T01:30:00Z'});await b.ready();
+    const api=b.w.GSReports;
+    assert.equal(api.businessDay(data.sales[5].createdAt),next,'Melbourne midnight');
+    assert.deepEqual({...api.buyersToday([...data.sales,first],'hawthorn',day)},{sold:2,automatic:1});
+    b.apply(day,next,'hawthorn');await b.ready();
+    assert.equal(b.total('visitors'),'3');
+    assert.deepEqual(b.rows().map(row=>row.slice(1,3)),[['2','3'],['1','1']]);
+    b.select('channel','online');
+    assert.equal(b.total('visitors'),'3');assert.equal(b.total('sales'),'1');
+    b.action('csv-summary').click();await tick();
+    assert.match(b.downloads[0].data,/"2026-12-17","2026-12-17","Hawthorn","online","2","1","7.00"/);
+    b.select('group','week');assert.equal(b.rows()[0][1],'3');
+    first.voided=true;b.invalidate();b.remount();await b.ready();
+    assert.equal(b.total('visitors'),'2');assert.equal(b.total('sales'),'1');
+    assert.equal(b.calls.at(-1).from,day);assert.equal(b.host.querySelector('[name="channel"]').value,'online');
+    first.voided=false;b.invalidate();b.remount();await b.ready();
+    assert.equal(b.total('visitors'),'3');b.dom.window.close();checks++;
   }
   // Notes search/type/status is independent of headline totals and respects historical dates.
   {

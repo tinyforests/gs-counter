@@ -82,17 +82,20 @@ input.small{width:100%;padding:12px;background:var(--panel);border:0;border-bott
 .suggest small{font-family:var(--mono);color:var(--ink-soft);font-size:12px}
 
 /* items */
-.items{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:8px;margin-bottom:16px}
-.item{position:relative;text-align:left;background:var(--panel);border:0;border-left:4px solid var(--brass);padding:14px 12px 12px;cursor:pointer;min-height:86px;display:flex;flex-direction:column;justify-content:space-between}
+.items{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,228px),1fr));gap:8px;margin-bottom:16px}
+.item{text-align:left;background:var(--panel);border:0;border-left:4px solid var(--brass);padding:12px;cursor:pointer;min-height:86px;display:flex;align-items:center;gap:10px;min-width:0}
+.item-copy{display:flex;flex-direction:column;flex:1;min-width:0;overflow-wrap:anywhere}
 .item.in{border-left-color:var(--accent);background:color-mix(in srgb,var(--accent) 16%,var(--panel))}
 .item b{font-weight:500;line-height:1.2}
-.item .price{font-family:var(--mono);font-size:15px;margin-top:8px}
-.item .qty{position:absolute;top:8px;right:8px;background:var(--ink);color:var(--bg);font-family:var(--mono);font-size:13px;min-width:24px;height:24px;display:grid;place-items:center;padding:0 5px}
+.item .price-row{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px;margin-top:6px}
+.item .price{font-family:var(--mono);font-size:15px}
+.item .qty{background:var(--ink);color:var(--bg);font-family:var(--mono);font-size:13px;min-width:24px;min-height:24px;display:grid;place-items:center;padding:0 5px}
 .empty{padding:18px;background:var(--panel);color:var(--ink-soft);margin-bottom:16px}
 
 .basket{border-top:1px solid var(--ink);margin-top:10px}
 .line{display:flex;align-items:center;gap:10px;padding:12px 0;border-bottom:1px solid var(--line)}
-.line .name{flex:1}
+.line .name{flex:1;display:flex;align-items:center;gap:10px;min-width:0;overflow-wrap:anywhere}
+.line .stock-thumb{width:38px;height:38px}
 .line .amt{font-family:var(--mono);min-width:72px;text-align:right}
 .qtybtn{width:40px;height:40px;background:transparent;border:1px solid var(--line);cursor:pointer;font-size:20px;line-height:1}
 .qtyn{font-family:var(--mono);min-width:22px;text-align:center}
@@ -104,6 +107,16 @@ details.custom{margin:6px 0 10px}
 details.custom summary{cursor:pointer;color:var(--ink-soft);padding:8px 0;list-style:none}
 details.custom summary::before{content:"+ ";}
 .custom-grid{display:grid;grid-template-columns:1fr 110px auto;gap:8px;align-items:end;padding:8px 0}
+@media (max-width:500px){
+  .basket .line{display:grid;grid-template-columns:44px auto 44px minmax(0,1fr);gap:8px}
+  .basket .name{grid-column:1/-1}
+  .basket .qtybtn{width:44px;height:44px}
+  .basket .amt{min-width:0;overflow-wrap:anywhere}
+  .sale-actions .btn{padding-inline:12px}
+  #scan{min-width:0}
+  #cPlantFields + .custom-grid{grid-template-columns:minmax(0,1fr) 110px}
+  #cAdd{grid-column:1/-1}
+}
 
 /* payment */
 .pay{display:grid;grid-template-columns:1fr 1fr;gap:8px}
@@ -113,6 +126,8 @@ details.custom summary::before{content:"+ ";}
 .summary{background:var(--panel);padding:16px;margin-bottom:18px}
 .summary .who{font-weight:500}
 .summary .meta{font-family:var(--mono);font-size:13px;color:var(--ink-soft)}
+.summary .payment-item{display:flex;align-items:center;gap:8px;margin-top:6px;overflow-wrap:anywhere}
+.payment-item .stock-thumb{width:32px;height:32px}
 
 /* done */
 .done{text-align:left;padding-top:30px}
@@ -319,11 +334,11 @@ label.field span,.stats span{font-family:var(--mono);font-size:11px;text-transfo
 </style>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
 <script src="config.js"></script>
-<script src="backend.js?v=1c2d440bd5d4"></script>
+<script src="backend.js?v=bd47d193cddd"></script>
 <script src="plant-species.js"></script>
 <script src="plant-picker.js"></script>
-<script src="product-photos.js?v=612557481fbe"></script>
-<script src="reports.js?v=5642505e84a5"></script>
+<script src="product-photos.js?v=ae12b945a6aa"></script>
+<script src="reports.js?v=76423e8665e6"></script>
 <script>
 window.addEventListener("error", e => {
   const app = document.getElementById("app");
@@ -407,18 +422,22 @@ window.addEventListener("error", e => {
   // newsletter. Sits under the sale flow's first step so it is one tap from
   // opening the app, without slowing a sale down.
   function dayStrip(){
-    const n = todayVisits().length;
-    const sold = S.sales.filter(x => !x.voided && x.studio === S.studio && dayKey(x.createdAt) === dayKey(Date.now())).length;
+    const day = visitorDay(Date.now());
+    const manual = todayVisits(day).length;
+    const tally = window.GSReports?.buyersToday?.(S.sales,S.studio,day);
+    const n = manual + (tally?.automatic || 0);
+    const sold = tally?.sold || 0;
     const open = openRequests().length;
     return `
       <div class="daystrip">
         <div class="row split">
           <div><b class="num">${n}</b> <span class="lbl">through the door today</span>${sold ? `<span class="lbl"> · ${sold} bought</span>` : ""}</div>
           <div class="row" style="gap:6px">
-            ${n ? `<button class="qtybtn" id="visitUndo" aria-label="Undo the last visitor">−</button>` : ""}
+            ${manual ? `<button class="qtybtn" id="visitUndo" aria-label="Undo the last manual visitor">−</button>` : ""}
             <button class="btn" id="visitAdd" style="min-height:48px;padding:0 24px">+1</button>
           </div>
         </div>
+        <p class="note" style="margin:8px 0 0">${tally ? 'Each in-studio sale counts one person. Use +1 for anyone else.' : 'Refresh Counter to load automatic visitor counts.'}</p>
         <div class="row" style="gap:8px;margin-top:12px">
           <button class="btn ghost" id="goNote" style="flex:1;min-height:48px">Add a note${open ? ` (${open})` : ""}</button>
           <button class="btn ghost" id="goNews" style="flex:1;min-height:48px">Newsletter</button>
@@ -434,7 +453,8 @@ window.addEventListener("error", e => {
   }
 
   /* ---------- the day: visitors, notes, newsletter ---------- */
-  const todayVisits = () => S.visits.filter(v => v.studio === S.studio && v.day === dayKey(Date.now()));
+  const visitorDay = at => window.GSReports?.businessDay?.(at) || dayKey(at);
+  const todayVisits = (day = visitorDay(Date.now())) => S.visits.filter(v => v.studio === S.studio && v.day === day);
   const openRequests = () => S.notes.filter(n => n.kind === "request" && !n.done);
   const todayNotes = () => S.notes.filter(n => n.day === dayKey(Date.now()));
 
@@ -444,7 +464,7 @@ window.addEventListener("error", e => {
     const now = Date.now();
     try {
       await S.db.collection("visits").add({
-        at: now, day: dayKey(now), studio: S.studio, stewardEmail: S.stewardEmail || null,
+        at: now, day: visitorDay(now), studio: S.studio, stewardEmail: S.stewardEmail || null,
       });
     } catch(e){ toast("Couldn't count that one."); }
     S.busy = false; render();
@@ -607,8 +627,10 @@ window.addEventListener("error", e => {
       S.items = all.filter(i => !i.archived)
         .sort((a,b) => (a.name||"").localeCompare(b.name||""));
       S.dbReady = true; safeRender();
+      if (S.view === 'sale' && S.step === 3) refreshPaymentThumbnails();
     }, err => { console.warn(err); });
     db.collection("visits").onSnapshot(snap => {
+      window.GSReports?.invalidate?.(db);
       S.visits = snap.docs.map(d => ({ id: d.id, ...d.data() })); safeRender();
     }, err => { console.warn(err); });
     db.collection("notes").onSnapshot(snap => {
@@ -633,6 +655,7 @@ window.addEventListener("error", e => {
       safeRender();
     }, err => { console.warn(err); });
     db.collection("sales").orderBy("createdAt","desc").limit(500).onSnapshot(snap => {
+      window.GSReports?.invalidate?.(db);
       S.sales = snap.docs.map(d => ({ id: d.id, ...d.data() }));
       S.dbReady = true; safeRender();
     }, err => { console.warn(err); });
@@ -674,7 +697,7 @@ window.addEventListener("error", e => {
   /* ---------- nav ---------- */
   $nav.addEventListener("click", e => {
     const b = e.target.closest("[data-view]"); if (!b) return;
-    if (S.view === 'stock' && b.dataset.view !== 'stock') window.GSProductPhotos?.resetThumbnails?.();
+    if ((S.view === 'stock' || S.view === 'sale') && b.dataset.view !== S.view) window.GSProductPhotos?.resetThumbnails?.();
     if (b.dataset.view === "stock" && S.view !== "stock" && photoFilter(S.stockFilter)) {
       photoQueue = null; S.editItem = null;
     }
@@ -1002,6 +1025,26 @@ window.addEventListener("error", e => {
     if (!q) return S.items;
     return S.items.filter(i => (i.name||"").toLowerCase().includes(q) || (i.sku||"").toLowerCase().includes(q));
   }
+  function saleLineThumbnail(line){
+    const scientificName = line.scientificName || (line.itemId && S.items.find(i => i.id === line.itemId)?.scientificName);
+    return scientificName || line.itemId ? stockThumbnail({ id:line.itemId, scientificName }) : '';
+  }
+  function mountSaleThumbnails(){
+    window.GSProductPhotos?.mountThumbnails?.($app, S.db, null, { decorative:true });
+  }
+  // Older holds can arrive with only an item ID, before the catalogue loads.
+  // Resolve their plant covers in place without touching the payment or note.
+  function refreshPaymentThumbnails(){
+    let changed = false;
+    for (const node of $app.querySelectorAll('.payment-item [data-thumb="shop"]')) {
+      const name = S.items.find(i => i.id === node.dataset.key)?.scientificName;
+      if (!name) continue;
+      node.dataset.thumb = 'plant';
+      node.dataset.key = name;
+      changed = true;
+    }
+    if (changed) mountSaleThumbnails();
+  }
   // re-render the grid without stealing focus from the scan box
   function renderScanOnly(){
     const grid = $app.querySelector(".items");
@@ -1030,7 +1073,8 @@ window.addEventListener("error", e => {
     const d = S.draft;
     const qtyOf = id => (d.lines.find(l => l.itemId === id) || {}).qty || 0;
     const t = total(d.lines);
-    const noMatch = !!(S.scan||"").trim() && !visibleItems().length;
+    const choices = visibleItems();
+    const noMatch = !!(S.scan||"").trim() && !choices.length;
     $app.innerHTML = `
       ${stepBar(2)}
       <h1>What are they taking?</h1>
@@ -1053,7 +1097,7 @@ window.addEventListener("error", e => {
         <label class="row note" style="gap:8px"><input type="checkbox" id="cKeep" ${S.canWrite?"":"disabled"}> Save it to the item list too</label>
       </details>
       ${d.lines.length ? `<div class="basket">
-        ${d.lines.map((l,idx) => `<div class="line"><span class="name">${esc(l.name)}</span>
+        ${d.lines.map((l,idx) => `<div class="line"><span class="name">${saleLineThumbnail(l)}<span>${esc(l.name)}</span></span>
           <button class="qtybtn" data-dec="${idx}" aria-label="One less">−</button><span class="qtyn">${l.qty}</span>
           <button class="qtybtn" data-inc="${idx}" aria-label="One more">+</button>
           <span class="amt">${money(l.price*l.qty)}</span></div>`).join("")}
@@ -1064,11 +1108,14 @@ window.addEventListener("error", e => {
         <button class="btn" id="next" ${d.lines.length?"":"disabled"}>Reserve items · ${money(t)}</button>
       </div>
       ${!S.dbReady ? `<div class="empty">Loading items…</div>` :
-        visibleItems().length ? `<div class="items">${visibleItems().map(i => {
+        choices.length ? `<div class="items">${choices.map(i => {
           const q = qtyOf(i.id);
           const h = onHand(i);
           const left = h === null ? "" : `<span class="left ${isLow(i)?"low":""}">${h - q} left${h - q <= 0 ? " — out of stock" : ""}</span>`;
-          return `<button class="item ${q?"in":""}" data-id="${esc(i.id)}"><b>${esc(i.name)}</b>${i.sku?`<span class="sku">${esc(i.sku)}</span>`:""}${left}<span class="price">${money(i.price)}</span>${q?`<span class="qty">×${q}</span>`:""}</button>`;
+          return `<button class="item ${q?"in":""}" data-id="${esc(i.id)}">${stockThumbnail(i)}
+            <span class="item-copy"><b>${esc(i.name)}</b>${i.sku?`<span class="sku">${esc(i.sku)}</span>`:""}${left}
+              <span class="price-row"><span class="price">${money(i.price)}</span>${q?`<span class="qty">×${q}</span>`:""}</span>
+            </span></button>`;
         }).join("")}</div>` :
         `<div class="empty">${S.scan ? "Nothing matches that." : "No items yet. Add one above, or build the list under <b>Stock</b>."}</div>`}`;
     $app.querySelectorAll(".item").forEach(b => b.onclick = () => {
@@ -1119,6 +1166,7 @@ window.addEventListener("error", e => {
     if (window.GSPlantPicker) window.GSPlantPicker.mount(document.getElementById('cPlantPicker'), 'c');
     document.getElementById("back").onclick = () => { S.step = 1; render(); };
     document.getElementById("next").onclick = prepareCheckout;
+    mountSaleThumbnails();
   }
 
   function stepPay(){
@@ -1130,7 +1178,7 @@ window.addEventListener("error", e => {
       <div class="summary">
         <div class="row split"><span class="who">${esc(d.name)}</span><span class="meta">${d.lines.reduce((a,l)=>a+l.qty,0)} item${d.lines.reduce((a,l)=>a+l.qty,0)===1?"":"s"}</span></div>
         ${contact ? `<div class="meta">${esc(contact)}</div>` : ""}
-        <div class="meta" style="margin-top:6px">${d.lines.map(l => `${esc(l.name)}${l.qty>1?" ×"+l.qty:""}`).join(", ")}</div>
+        ${d.lines.map(l => `<div class="meta payment-item">${saleLineThumbnail(l)}<span>${esc(l.name)}${l.qty>1?" ×"+l.qty:""}</span></div>`).join("")}
       </div>
       <div class="pay">
         ${METHODS.map(m => `<button data-m="${m.id}" aria-pressed="${d.method===m.id}" ${S.saving || d.checkoutStatus === "payment_pending" ? "disabled" : ""}>${m.label}<small>Start ${m.sub.toLowerCase()}</small></button>`).join("")}
@@ -1147,6 +1195,7 @@ window.addEventListener("error", e => {
     const $note = document.getElementById("note"); $note.oninput = () => d.note = $note.value;
     document.getElementById("back").onclick = cancelCheckout;
     document.getElementById("finish").onclick = finish;
+    mountSaleThumbnails();
   }
 
   function draftSale(){
@@ -1230,6 +1279,12 @@ window.addEventListener("error", e => {
     S.saving = false;
     if (ok) {
       S.lastSale = saved;
+      // The server may confirm a sale even if the subsequent list refresh
+      // fails. Show that confirmed buyer immediately, once, until resync.
+      if (saved?.id && !S.sales.some(s => s.id === saved.id)) {
+        S.sales = [saved, ...S.sales];
+        window.GSReports?.invalidate?.(S.db);
+      }
       S.step = 4;
       saveLocal("gs-checkout-id","");
       refreshCheckouts().catch(()=>{});
