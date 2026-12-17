@@ -16,10 +16,19 @@ async function fixture(options={}){
     current_image_url:published?(options.newerPhoto || `${origin}/storage/v1/object/public/store-product-photos/${itemId}/${operationId}.jpg`):null,
     uploaded,status:published?'published':'prepared',product_published:true});
   const client={
-    from(){const q={select(){return q},eq(){return q},maybeSingle:async()=>({data:{name:'Test steward',role:'steward'}})};return q;},
+    from(table){
+      if(table==='store_products')return {
+        select(columns,opts){assert.equal(columns,'item_id,image_url,image_url_2,image_url_3');assert.equal(opts.count,'exact');return this},
+        eq(name,value){assert.equal(name,'published');assert.equal(value,true);return this},
+        order(key,opts){assert.equal(key,'item_id');assert.equal(opts.ascending,true);return this},
+        range(start,end){assert.equal(end-start,499);return options.covers(start)}
+      };
+      const q={select(){return q},eq(){return q},maybeSingle:async()=>({data:{name:'Test steward',role:'steward'}})};return q;
+    },
     auth:{getSession:async()=>({data:{session:{user:{id:'steward',email:'steward@example.test'}}}}),onAuthStateChange(){}},
     async rpc(name,args){
       calls.push({name,args:structuredClone(args)});
+      if(name==='plant_species_gallery')return {data:options.plants};
       if(name==='store_get_product_photos')return {data:options.metadata?options.metadata(args.p_item_ids):[{item_id:itemId,image_url:null,published:true,eligible:true}],error:null};
       if(options.denied)return {error:{message:'Permission denied'},status:403};
       if(options.ineligible)return {error:{code:'22023',message:'This item has not been added to the store'},status:400};
@@ -129,5 +138,27 @@ async function fixture(options={}){
     await assert.rejects(()=>f.db.getStoreProductPhotos(ids),e=>e.code==='unavailable');
     assert.equal(f.uploads.length,0);f.dom.window.close();
   }
-  console.log('PASS photo transport: immutable uploads, stable retries, permission and conflict handling, per-slot intent validation, three-position galleries and complete batched metadata.');
+  {
+    const rows=[{item_id:itemId,image_url:'assets/book.jpg',image_url_2:'assets/back.jpg',image_url_3:null},
+      {item_id:operationId,image_url:null,image_url_2:null,image_url_3:null}];
+    const offsets=[];
+    const f=await fixture({covers:start=>{offsets.push(start);return {data:rows.slice(start,start+1),count:2}},
+      plants:[{scientific_name:'Acacia acinacea',image_urls:['one.jpg','two.jpg']}]});
+    const shop=await f.db.getStockPhotoIndex('shop');
+    assert.deepEqual(offsets,[0,1],'The API can cap a page below the requested size');
+    assert.deepEqual([...shop.get(itemId)],['assets/book.jpg','assets/back.jpg']);
+    assert.deepEqual([...shop.get(operationId)],[]);
+    const plants=await f.db.getStockPhotoIndex('plant');
+    assert.deepEqual([...plants.get('Acacia acinacea')],['one.jpg','two.jpg']);
+    assert.deepEqual(f.calls,[{name:'plant_species_gallery',args:{}}]);
+    assert.equal(f.uploads.length,0);
+    f.dom.window.close();
+    for(const second of [{data:[],count:2},{data:[rows[0]],count:2},{error:{message:'unavailable'}}]){
+      const g=await fixture({covers:start=>start?second:{data:[rows[0]],count:2},plants:[{scientific_name:'Acacia',image_urls:[null,'bad']}]});
+      await assert.rejects(()=>g.db.getStockPhotoIndex('shop'));
+      await assert.rejects(()=>g.db.getStockPhotoIndex('plant'));
+      g.dom.window.close();
+    }
+  }
+  console.log('PASS photo transport: immutable uploads, stable retries, permission and conflict handling, per-slot intent validation, three-position galleries, published stock thumbnails and complete batched metadata.');
 })().catch(e=>{console.error(e);process.exitCode=1;});

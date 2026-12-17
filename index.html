@@ -159,6 +159,24 @@ details.custom summary::before{content:"+ ";}
 .item-row .c-name{grid-area:name;font-size:17px;line-height:1.3;overflow-wrap:anywhere;
   text-align:left;background:none;border:0;padding:0;color:inherit;cursor:pointer;font-family:inherit}
 .item-row .c-name:hover{color:var(--accent)}
+.item-row .c-name,.photo-queue-row .photo-item{display:flex;align-items:center;gap:12px;min-width:0}
+.stock-thumb{position:relative;display:grid;place-items:center;flex:none;width:46px;height:46px;overflow:hidden;
+  color:var(--ink-soft);background:var(--panel);border:1px solid var(--line);border-radius:3px}
+.stock-thumb img{display:block;width:100%;height:100%;object-fit:cover;position:absolute;inset:0}
+.stock-thumb[data-count]::after{content:attr(data-count);position:absolute;bottom:2px;right:2px;padding:1px 4px;
+  background:rgba(30,34,26,.88);color:#fffaf2;border-radius:2px;font:12px/1.25 var(--mono)}
+.stock-thumb[data-state=empty]{border-style:dashed;background:none}
+.stock-thumb svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.4;stroke-linejoin:round;opacity:.68}
+.stock-thumb[data-state=pending]::after{content:'…'}
+.stock-thumb[data-state=unlisted]::after{content:'—'}
+.stock-thumb:is([data-state=error],[data-state=broken])::after{content:'!';font:600 19px var(--mono);color:var(--danger)}
+.stock-picture-summary{display:flex;justify-content:space-between;gap:8px;align-items:center;margin:0 0 10px}
+.stock-picture-summary .note{margin:0}
+.stock-picture-summary .btn.text{min-height:44px;font-size:14px;padding:4px 0}
+@media(max-width:560px){
+  .stock-thumb{width:40px;height:40px}
+  .item-row .c-name,.photo-queue-row .photo-item{gap:9px}
+}
 .item-row .meta{grid-area:meta;display:flex;gap:14px;align-items:baseline}
 .item-row .c-price{font-family:var(--mono);font-size:15px;color:var(--ink-soft)}
 .item-row .c-on{font-family:var(--mono);font-size:20px;white-space:nowrap}
@@ -301,10 +319,10 @@ label.field span,.stats span{font-family:var(--mono);font-size:11px;text-transfo
 </style>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
 <script src="config.js"></script>
-<script src="backend.js?v=1cb282b2485c"></script>
+<script src="backend.js?v=1c2d440bd5d4"></script>
 <script src="plant-species.js"></script>
 <script src="plant-picker.js"></script>
-<script src="product-photos.js?v=736388bc7782"></script>
+<script src="product-photos.js?v=612557481fbe"></script>
 <script src="reports.js?v=5642505e84a5"></script>
 <script>
 window.addEventListener("error", e => {
@@ -656,6 +674,7 @@ window.addEventListener("error", e => {
   /* ---------- nav ---------- */
   $nav.addEventListener("click", e => {
     const b = e.target.closest("[data-view]"); if (!b) return;
+    if (S.view === 'stock' && b.dataset.view !== 'stock') window.GSProductPhotos?.resetThumbnails?.();
     if (b.dataset.view === "stock" && S.view !== "stock" && photoFilter(S.stockFilter)) {
       photoQueue = null; S.editItem = null;
     }
@@ -1437,7 +1456,7 @@ window.addEventListener("error", e => {
   }
 
   /* ---------- stock ---------- */
-  // Only request photo metadata when a steward opens a photography list.
+  // Eligibility for a photography list is separate from the stock covers.
   let photoQueue = null;
   function plantPhotoFilter(filter){ return filter === 'plantNeedsPhoto' || filter === 'plantPhotos'; }
   function photoFilter(filter){ return filter === 'photos' || plantPhotoFilter(filter); }
@@ -1485,6 +1504,11 @@ window.addEventListener("error", e => {
     const total = meta.imageUrls.filter(Boolean).length;
     return total ? total + ' of 3 photos' : 'No studio photo';
   }
+  function stockThumbnail(i){
+    if (!S.db?.getStockPhotoIndex || !window.GSProductPhotos?.mountThumbnails) return '';
+    const kind = i.scientificName ? 'plant' : 'shop';
+    return `<span role="img" class="stock-thumb" data-thumb="${kind}" data-key="${esc(i.scientificName || i.id)}"></span>`;
+  }
   function photoQueueRow(i,plant){
     const open = S.editItem === i.id;
     const id = esc(i.id);
@@ -1494,8 +1518,8 @@ window.addEventListener("error", e => {
       ? (i.common ? esc(i.common) + ' · ' : '') + '<span data-plant-photo-count>' + plantPhotoCount(meta) + '</span>'
       : (i.sku ? esc(i.sku) + ' · ' : '') + onHand(i) + ' on hand';
     return `<div class="photo-queue-row">
-      <button class="photo-item" data-open="${id}" aria-expanded="${open}">${esc(i.name)}
-        <small>${detail}</small>
+      <button class="photo-item" data-open="${id}" aria-expanded="${open}">${stockThumbnail(i)}
+        <span>${esc(i.name)}<small>${detail}</small></span>
       </button>
       <button class="btn ghost" data-open="${id}" aria-label="${open?'Close photos':action} for ${esc(i.name)}">${action}</button>
     </div>${open ? `<div class="photo-queue-editor"><section ${plant?'data-plant-photo':'data-product-photo'} hidden></section>
@@ -1509,10 +1533,8 @@ window.addEventListener("error", e => {
     if (slot === 1) photoQueue.published.add(id);
     if (S.view !== 'stock' || !photoFilter(S.stockFilter) || !photoQueue.rows?.has(id)) return;
     const meta = photoQueue.rows.get(id);
-    if (plant) {
-      meta.imageUrls[slot-1] = imageUrl;
-      if (slot === 1) meta.imageUrl = imageUrl;
-    }
+    if (meta.imageUrls) meta.imageUrls[slot-1] = imageUrl;
+    if (slot === 1) meta.imageUrl = imageUrl;
     // Keep the editor in place for shots two and three, even as the count falls.
     if (S.editItem === id) {
       const detail = $app.querySelector('[aria-expanded="true"] [data-plant-photo-count]');
@@ -1820,7 +1842,9 @@ window.addEventListener("error", e => {
       <p class="note">${plantPhotos ? 'Up to three photos per species, shared across every pot size. Includes plants with no stock recorded.'
         : 'Published shop items with stock on hand and no main photo. Add up to three shots before closing the item.'}</p>
       ${!photoQueue.rows ? '' : shown.length ? shown.map(i => photoQueueRow(i,plantPhotos)).join('') : `<div class="empty">${photoEmpty}</div>`}`
-      : `<p class="note" style="margin:-6px 0 10px">${shown.length} of ${S.items.length} item${S.items.length===1?"":"s"}</p>
+      : `<div class="stock-picture-summary"><p class="note">${shown.length} of ${S.items.length} item${S.items.length===1?"":"s"}</p>
+        ${S.db?.getStockPhotoIndex && window.GSProductPhotos?.mountThumbnails ? '<button type="button" class="btn text" id="refreshThumbs">Refresh photos</button>' : ''}
+      </div>
 
       <!-- Above the list, like the sale screen's off-list adder: a new piece
            gets entered while it is in your hand, and the list is ~190 rows
@@ -1846,6 +1870,13 @@ window.addEventListener("error", e => {
 
     const $find = document.getElementById("itemFind");
     wireFilters();
+    const photos = window.GSProductPhotos;
+    photos?.mountThumbnails?.($app, S.db, photoMode ? photoQueue : null);
+    const refreshThumbs = document.getElementById('refreshThumbs');
+    if (refreshThumbs) refreshThumbs.onclick = () => {
+      photos.resetThumbnails();
+      photos.mountThumbnails($app, S.db, null);
+    };
     $find.oninput = () => {
       S.itemQuery = $find.value;
       if (photoMode) S.editItem = null;
@@ -1927,7 +1958,7 @@ window.addEventListener("error", e => {
     return `
       <div class="item-row ${isLow(i)?"low":""}">
         <span class="c-no">${i.sku ? esc(i.sku) : "—"}</span>
-        <button class="c-name" data-open="${esc(i.id)}">${esc(i.name)}</button>
+        <button class="c-name" data-open="${esc(i.id)}">${stockThumbnail(i)}<span>${esc(i.name)}</span></button>
         <span class="meta">
           <span class="c-price">${money(i.price)}</span>
           <span class="c-on">${h === null ? "—" : h}<small class="unit"> ${h === null ? "not counted" : "on hand"}</small></span>

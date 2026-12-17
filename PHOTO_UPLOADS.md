@@ -1,5 +1,17 @@
 # Counter photos and shop homepage
 
+## Stock thumbnails
+
+Open **Stock** to see the main photo beside each name. A camera outline
+means the item still needs a photo. A small **2** or **3** shows the number
+of photos in the gallery. A dash means the item is not listed online. An
+exclamation mark means Counter could not display the preview.
+
+Tap the thumbnail or item name to open the editor. Publishing updates the
+thumbnail for every matching pot size. Botanical reference illustrations
+stay on Plants of Place and do not count as studio photos. Use **Refresh
+photos** to see changes made on another device without closing the editor.
+
 ## Shop homepage
 
 In **Stock → Shop homepage**, pick **Objects**, **Books** or **Tools**.

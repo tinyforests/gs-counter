@@ -1,0 +1,141 @@
+// Real Stock screen and image editor. Resolve gallery reads explicitly so that
+// late responses, offline recovery and edits during loading are deterministic.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const {JSDOM, VirtualConsole} = require('jsdom');
+const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
+const html = read('index.html').replace(/<script src="([^"]+)"><\/script>/g, (_,src) =>
+  src.split('?')[0] === 'product-photos.js' ? '<script>'+read('product-photos.js')+'</script>' : '');
+const origin = 'https://stock-preview.supabase.co';
+const species = 'Acacia longifolia var. sophorae', other = 'Acacia sophorae';
+const uuid = '22222222-0000-4000-8000-000000000001';
+const image = (bucket,n) => origin+'/storage/v1/object/public/'+bucket+'/'+uuid+'/33333333-0000-4000-8000-00000000000'+n+'.jpg';
+const plant = n => image('plant-species-photos',n);
+const tool = image('store-product-photos',1);
+const shop = () => new Map([['book',['assets/garden.jpg']], ['tool',[tool]], ['blank',[]]]);
+const item = (id,name,count=1,extra={}) => ({id,name,price:22,sku:id,stock:{hawthorn:count},...extra});
+const catalogue = [
+  item('book','Garden book'), item('tool','Hand tool'), item('blank','Birdbath'), item('hidden','Unpublished'),
+  item('tube',species+' · Tubestock',8,{scientificName:species,plantSize:'tubestock'}),
+  item('pot',species+' · 14 cm',0,{scientificName:species,plantSize:'14cm'}),
+  item('other',other,null,{scientificName:other,plantSize:'14cm'}),
+];
+
+async function fixture(){
+  const items=structuredClone(catalogue), calls={plant:[],shop:[]}, errors=[], saved=[];
+  const metadata=name=>{
+    const urls=name===species?saved:[];
+    return {species:name,speciesId:uuid,imageUrl:urls[0]||null,imageUrls:[0,1,2].map(i=>urls[i]||null),eligible:true,published:true};
+  };
+  const db={
+    reconcileStockChanges:async()=>{},pendingCheckouts:async()=>[],
+    collection(table){
+      const chain={orderBy:()=>chain,limit:()=>chain,onSnapshot:fn=>fn({docs:(table==='items'?items:[]).map(row=>({id:row.id,data:()=>row}))})};
+      return chain;
+    },
+    getStockPhotoIndex(kind){return new Promise((resolve,reject)=>calls[kind].push({resolve,reject}))},
+    getPlantPhotos:async names=>names.map(metadata),
+    getPlantPhoto:async name=>metadata(name),
+    async publishPlantPhoto(name,{slot,expectedImageUrl}){
+      assert.equal(name,species);assert.equal(expectedImageUrl,saved[slot-1]||null);
+      saved[slot-1]=plant(slot);
+      return {...metadata(name),slot,imageUrl:plant(slot)};
+    },
+  };
+  const virtualConsole=new VirtualConsole();
+  virtualConsole.on('jsdomError',e=>errors.push(e));
+  const dom=new JSDOM(html,{url:'https://counter.example.test/',runScripts:'dangerously',pretendToBeVisual:true,virtualConsole,
+    beforeParse(w){
+      w.GS_CONFIG={SUPABASE_URL:origin,STUDIOS:[{id:'hawthorn',name:'Auburn'}]};
+      w.GS_PLANT_SPECIES={plants:[species,other].map(scientificName=>({scientificName,commonNames:['Coast Wattle']}))};
+      const user={id:async()=>'staff',me:async()=>({email:'test@example.invalid'}),can:async()=>true};
+      w.claude={use:async key=>key==='db'?db:key==='user'?user:null};
+      w.URL.createObjectURL=()=>'blob:local';w.URL.revokeObjectURL=()=>{};
+    }});
+  const w=dom.window,q=selector=>w.document.querySelector(selector);
+  const settle=async()=>{await new Promise(resolve=>setImmediate(resolve));if(errors.length)throw errors[0]};
+  const click=selector=>{const node=q(selector);assert(node,selector);assert(!node.disabled);node.click()};
+  const thumb=id=>q('[data-open="'+id+'"] [data-thumb]');
+  const count=()=>[calls.plant.length,calls.shop.length];
+  function search(text){const input=q('#itemFind');input.focus();input.value=text;input.dispatchEvent(new w.Event('input'))}
+  async function publish(slot){
+    click('[data-photo-slot="'+slot+'"]');
+    const input=q('[data-plant-photo] input[type=file]:not([capture])');
+    Object.defineProperty(input,'files',{value:[new w.File(['test'],'photo.jpg',{type:'image/jpeg'})]});
+    input.dispatchEvent(new w.Event('change'));await settle();click('[data-photo-action="publish"]');await settle();
+  }
+  await settle();assert.deepEqual(count(),[0,0]);
+  w.GSProductPhotos.resizeImage=async()=>({blob:new w.Blob(['jpeg'],{type:'image/jpeg'})});
+  click('[data-view=stock]');assert.deepEqual(count(),[1,1]);
+  return {w,q,calls,click,search,settle,thumb,count,publish,close(){dom.window.close();assert.deepEqual(items,catalogue)}};
+}
+
+(async()=>{
+  {
+    const b=await fixture();
+    try{
+      assert.equal(b.thumb('book').dataset.state,'pending');
+      b.search('co');b.search('Coast Wattle');const input=b.q('#itemFind');input.setSelectionRange(2,2);
+      b.calls.shop[0].resolve(shop());b.calls.plant[0].resolve(new Map([[species,[plant(1),plant(2)]]]));await b.settle();
+      assert.equal(b.w.document.activeElement,input);assert.equal(input.selectionStart,2);
+      for(const id of ['tube','pot']){
+        const node=b.thumb(id),img=node.querySelector('img');
+        assert.equal(img.src,plant(1));assert.equal(img.loading,'lazy');assert.equal(img.referrerPolicy,'no-referrer');
+        assert.equal(node.dataset.count,'2');assert.equal(node.getAttribute('aria-label'),'2 photos');
+      }
+      assert.equal(b.thumb('other').title,'No studio photo','Shared common names must not merge species');
+      b.search('');b.click('[data-stock-filter=plants]');b.click('[data-stock-filter=all]');
+      assert.equal(b.thumb('book').querySelector('img').src,'https://shop.gardenerandson.com/assets/garden.jpg');
+      assert.equal(b.thumb('tool').querySelector('img').src,tool);
+      assert.equal(b.thumb('blank').title,'No photo');assert.equal(b.thumb('hidden').title,'Not listed online');
+      b.thumb('tool').querySelector('img').dispatchEvent(new b.w.Event('error'));
+      assert.equal(b.thumb('tool').dataset.state,'broken');assert(!b.thumb('tool').querySelector('svg'));
+      assert.deepEqual(b.count(),[1,1]);
+    }finally{b.close()}
+  }
+  {
+    const b=await fixture();
+    try{
+      b.click('[data-open=tube] [data-thumb]');await b.settle();
+      const field=b.q('[data-f=price]');field.value='29.50';
+      assert.equal(b.thumb('pot').dataset.state,'empty');
+      await b.publish(1);
+      for(const id of ['tube','pot'])assert.equal(b.thumb(id).querySelector('img').src,plant(1));
+      b.calls.plant[0].resolve(new Map([[species,[plant(3)]]]));b.calls.shop[0].resolve(shop());await b.settle();
+      assert.equal(b.thumb('tube').querySelector('img').src,plant(1),'Late index cannot replace a newly published cover');
+      await b.publish(2);
+      for(const id of ['tube','pot']){
+        assert.equal(b.thumb(id).querySelector('img').src,plant(1));assert.equal(b.thumb(id).dataset.count,'2');
+      }
+      assert.equal(b.q('[data-f=price]'),field);assert.equal(field.value,'29.50');
+      b.click('[data-stock-filter=plants]');b.click('[data-stock-filter=plantPhotos]');await b.settle();
+      assert.equal(b.thumb(species).dataset.count,'2');assert.deepEqual(b.count(),[1,1]);
+    }finally{b.close()}
+  }
+  {
+    const b=await fixture();
+    try{
+      const add=b.q('#nName');add.value='Unfinished new item';
+      b.calls.shop[0].reject(Error('offline'));await b.settle();
+      assert.equal(b.thumb('blank').title,'Photo unavailable');assert.equal(b.q('#refreshThumbs').textContent,'Retry photos');
+      b.click('#refreshThumbs');assert.deepEqual(b.count(),[2,2]);
+      b.calls.shop[1].resolve(shop());b.calls.plant[1].resolve(new Map([[species,[plant(2)]]]));await b.settle();
+      b.calls.plant[0].resolve(new Map([[species,[plant(1)]]]));await b.settle();
+      assert.equal(b.thumb('tube').querySelector('img').src,plant(2));
+      assert.equal(b.q('#refreshThumbs').textContent,'Refresh photos');assert.equal(b.thumb('blank').dataset.state,'empty');
+      assert.equal(b.q('#nName'),add);assert.equal(add.value,'Unfinished new item');
+    }finally{b.close()}
+  }
+  {
+    const b=await fixture();
+    try{
+      b.calls.shop[0].resolve(new Map([['book',[tool.replace(origin,'https://bad.example')]],['tool',[plant(1)]],
+        ['blank',['assets/image.jpg?redirect=elsewhere']],['hidden',['javascript:alert(1)']]]));
+      b.calls.plant[0].resolve(new Map([[species,['assets/image.jpg']],[other,[tool]]]));await b.settle();
+      assert.equal(b.q('[data-thumb] img'),null);
+      for(const row of catalogue)assert.equal(b.thumb(row.id).dataset.state,'error');
+    }finally{b.close()}
+  }
+  console.log('PASS Stock thumbnails: lazy approved covers, distinct missing and failed states, shared sizes, photo counts, preserved inputs and stale reads.');
+})().catch(e=>{console.error(e);process.exitCode=1});

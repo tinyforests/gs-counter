@@ -20,6 +20,91 @@
     } catch (_) { return ''; }
   }
 
+  // Only the two published galleries and the shop's original assets supply
+  // thumbnails. A botanical illustration and a homepage slide aren't covers.
+  function coverURL(raw, kind) {
+    const href = imageURL(raw);
+    if (!href) return '';
+    const url = new URL(href);
+    if (url.search || url.hash) return '';
+    if (kind === 'shop' && url.origin === 'https://shop.gardenerandson.com'
+        && /^\/assets\/[\w.-]+\.(?:jpe?g|webp|png)$/i.test(url.pathname)) return href;
+    const bucket = kind === 'plant' ? 'plant-species-photos' : 'store-product-photos';
+    const prefix = '/storage/v1/object/public/' + bucket + '/';
+    if (url.origin !== window.GS_CONFIG?.SUPABASE_URL?.replace(/\/$/, '') || !url.pathname.startsWith(prefix)) return '';
+    const path = url.pathname.slice(prefix.length);
+    return /^(?:[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\/)[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\.(jpe?g|png|webp)$/i.test(path) ? href : '';
+  }
+
+  function paintThumb(node, status, urls = []) {
+    const kind = node.dataset.thumb;
+    const src = urls.length && coverURL(urls[0], kind);
+    if (urls.length && !src) status = 'error';
+    const label = { pending:'Checking photo', empty:kind === 'plant' ? 'No studio photo' : 'No photo',
+      unlisted:'Not listed online', error:'Photo unavailable', broken:'Photo saved, preview unavailable',
+      photo:urls.length + (urls.length === 1 ? ' photo' : ' photos') }[status];
+    node.dataset.state = status;
+    node.title = label;
+    node.setAttribute('aria-label', label);
+    node.replaceChildren();
+    delete node.dataset.count;
+    if (status === 'empty') {
+      node.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h4l2-3h6l2 3h4v13H3Z"/><circle cx="12" cy="13" r="4"/></svg>';
+    } else if (status === 'photo') {
+      const img = new Image();
+      img.alt = ''; img.loading = 'lazy'; img.decoding = 'async'; img.referrerPolicy = 'no-referrer';
+      img.onerror = () => { if (img.parentNode === node) paintThumb(node, 'broken'); };
+      if (urls.length > 1) node.dataset.count = String(urls.length);
+      node.append(img);
+      img.src = src;
+    }
+  }
+
+  // Cache per Stock visit. Group identical species across pot sizes. Patch
+  // the thumbnails alone so delayed reads never rebuild an open editor.
+  let stock = null;
+  function resetThumbnails() { stock = null; }
+  function paintGroup(group, id) {
+    const urls = group.edits.has(id) ? group.edits.get(id) : group.index?.get(id);
+    const status = urls?.length ? 'photo' : urls === null ? 'unlisted' : urls ? 'empty'
+      : group.failed ? 'error' : !group.index ? 'pending' : group.kind === 'plant' ? 'empty' : 'unlisted';
+    for (const node of group.nodes.get(id) || []) paintThumb(node, status, urls || []);
+  }
+  function syncThumb(state) {
+    if (state.hero || stock?.db !== state.db) return;
+    const group = stock[state.plant ? 'plant' : 'shop'];
+    const id = state.item.id;
+    group.edits.set(id, state.current.eligible ? state.current.imageUrls.filter(Boolean) : null);
+    paintGroup(group, id);
+  }
+  function mountThumbnails(root, db, queue) {
+    if (!db?.getStockPhotoIndex) return;
+    const group = kind => ({ kind, nodes:new Map(), edits:new Map() });
+    if (stock?.db !== db) stock = { db, plant:group('plant'), shop:group('shop') };
+    const visit = stock;
+    for (const g of [visit.plant, visit.shop]) g.nodes.clear();
+    for (const node of root.querySelectorAll('[data-thumb]')) {
+      const g = visit[node.dataset.thumb], id = node.dataset.key;
+      if (!g.nodes.has(id)) g.nodes.set(id, []);
+      g.nodes.get(id).push(node);
+      // The photography filters already fetched the exact current gallery.
+      const row = queue?.rows?.get(id);
+      if (row) g.edits.set(id, (row.imageUrls || [row.imageUrl]).filter(Boolean));
+    }
+    for (const g of [visit.plant, visit.shop]) {
+      const paint = () => {
+        if (stock !== visit) return;
+        for (const id of g.nodes.keys()) paintGroup(g, id);
+        const retry = root.querySelector('#refreshThumbs');
+        if (retry) retry.textContent = [visit.plant, visit.shop].some(v=>v.failed && v.nodes.size) ? 'Retry photos' : 'Refresh photos';
+      };
+      paint();
+      if (queue || !g.nodes.size || g.started) continue;
+      g.started = true;
+      db.getStockPhotoIndex(g.kind).then(index => { g.index = index; }, () => { g.failed = true; }).then(paint);
+    }
+  }
+
   async function resizeImage(file) {
     if (!file || !file.size || file.size > MAX_INPUT_BYTES) throw error('Choose a photo smaller than 30 MB.');
     const type = String(file.type || '').toLowerCase();
@@ -93,6 +178,7 @@
     state.phase = 'loading'; state.message = 'Checking the current ' + state.subject + ' photo…'; draw(state);
     try {
       state.current = resultFor(state, await state.db[state.read](state.item.id));
+      syncThumb(state);
       while (state.slot > 1 && !state.current.imageUrls[state.slot - 2]) state.slot--;
       state.phase = 'idle';
       state.message = state.current.eligible ? '' : state.hero
@@ -139,7 +225,7 @@
         state.message = ({ preparing: 'Preparing the photo upload…', uploading: 'Uploading the photo…', publishing: 'Publishing the ' + state.subject + ' photo…' })[value] || 'Publishing photo. Keep this page open…';
         draw(state);
       }), draft.slot);
-      state.current = result; discard(state); state.phase = 'idle';
+      state.current = result; syncThumb(state); discard(state); state.phase = 'idle';
       state.message = !result.published
         ? 'Your earlier photo was saved, but this item is no longer published on ' + state.site + '.'
         : result.superseded
@@ -295,6 +381,6 @@
       if (state.phase === 'idle' || state.phase === 'load_error') load(state); else draw(state);
     }
   }
-  const api = { mount, resizeImage, MAX_EDGE, MAX_BYTES };
+  const api = { mount, mountThumbnails, resetThumbnails, resizeImage, MAX_EDGE, MAX_BYTES };
   window.GSProductPhotos = api;
 })();

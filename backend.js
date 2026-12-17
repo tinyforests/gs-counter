@@ -334,6 +334,37 @@
     }
     return ids.map(id=>photos.get(id));
   }
+  // Read only public gallery fields, separately from the stock subscription
+  // and the steward-only upload checks. Include items with no count or stock.
+  async function getStockPhotoIndex(kind){
+    if(!steward?.id)throw photoError("Sign in to view stock photos.");
+    const index=new Map();
+    const invalid=()=>photoError("Could not verify stock photos.");
+    function add(id,urls){
+      if(!validPhotoKey(id,kind==="plant") || index.has(id) || !Array.isArray(urls) || urls.length>3
+          || urls.some((url,i)=>url!==null && (typeof url!=="string" || !url || (i>0 && !urls[i-1]))))throw invalid();
+      index.set(id,urls.filter(Boolean));
+    }
+    if(kind==="plant"){
+      const rows=await photoRpc("plant_species_gallery",{});
+      if(!Array.isArray(rows))throw invalid();
+      for(const row of rows)add(row.scientific_name,row.image_urls);
+    }else if(kind==="shop"){
+      const size=500;
+      for(let start=0;;){
+        const page=await sb.from("store_products")
+          .select("item_id,image_url,image_url_2,image_url_3",{count:"exact"})
+          .eq("published",true).order("item_id",{ascending:true}).range(start,start+size-1);
+        if(page?.error || !Array.isArray(page?.data))throw invalid();
+        for(const row of page.data)add(row.item_id,[row.image_url,row.image_url_2,row.image_url_3]);
+        start+=page.data.length;
+        if(page.count==null ? page.data.length<size : start>=page.count)break;
+        if(!page.data.length)throw invalid();
+      }
+    }else throw invalid();
+    return index;
+  }
+
   // Coalesce the three simultaneous homepage reads. Refresh after a conflict
   // or when reopening the page, with no long-lived copy of the current URLs.
   let heroRequest = null;
@@ -584,6 +615,7 @@
       const [sales,visits,notes]=await Promise.all(["sales","visits","notes"].map(table=>fetchReportTable(table,range)));
       return {sales,visits,notes};
     },
+    getStockPhotoIndex,
     getStoreProductPhotos: ids=>getPhotos(ids,false),
     async getStoreProductPhoto(itemId){return (await getPhotos([itemId],false))[0];},
     publishStoreProductPhoto: (id,change,progress)=>publishPhoto(id,change,progress,"product"),

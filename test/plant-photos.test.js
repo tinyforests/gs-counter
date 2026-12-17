@@ -20,6 +20,7 @@ const origin = 'https://counter-test.supabase.co', bucket='plant-species-photos'
 const publicUrl = file => origin+'/storage/v1/object/public/'+bucket+'/'+file;
 const operations=new Map(), ids=new Map(), galleries=new Map();
 const calls=[], uploads=[], events=[], errors=[];
+let galleryReads=0;
 let breakBatch=true, loseUpload=true, losePublish=2, wrongIntent, conflict=false, hidden=false;
 function metadata(species) {
   if (!ids.has(species)) ids.set(species,randomUUID());
@@ -41,6 +42,10 @@ const api = {
   },
   async rpc(name,args) {
     if(name==='counter_pending_checkouts')return {data:[]};
+    if(name==='plant_species_gallery'){
+      galleryReads++;
+      return {data:Array.from(galleries,([scientific_name,urls])=>({scientific_name,image_urls:urls.filter(Boolean)}))};
+    }
     calls.push({name,args:structuredClone(args)});
     if(name==='store_get_plant_photos'){
       const rows=args.p_species.map(metadata).reverse();
@@ -115,6 +120,7 @@ async function choose(slot) {
     w.GSProductPhotos.resizeImage=async()=>({blob:new w.Blob(['small jpeg'],{type:'image/jpeg'})});
     click('[data-view="stock"]');filter('plants');
     assert.equal(d.querySelectorAll('.item-row').length,2);assert.equal(calls.length,0);
+    assert.equal(galleryReads,1,'Both pot sizes and the filtered view share one public photo request');
     filter('plantNeedsPhoto');filter('plantNeedsPhoto');await settle();
     assert.deepEqual(calls.map(c=>c.args.p_species.length),[200,140]);
     assert.match(q('#reloadPhotos').textContent,/Retry/);assert.equal(q('.empty'),null);
