@@ -19,7 +19,7 @@ function boot({ savedStudio } = {}) {
       // as the live database looks after the Mont Albert counts were cleared:
       // priced and numbered, but not counted anywhere yet
       { id: 'i1', name: 'Wombat, small', sku: '001', price: 85, low_at: 0, stock: {}, archived: false },
-      { id: 'i2', name: 'Tube stock', sku: '002', price: 6, low_at: 5, stock: { hawthorn: 12 }, archived: false },
+      { id: 'i2', name: 'Tube stock', sku: '002', price: 25.02, low_at: 5, stock: { hawthorn: 12 }, archived: false },
     ],
     sales: [
       // a sale recorded before the closure keeps its studio
@@ -162,13 +162,16 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
       const panel = d.querySelector('.item-edit');
       assert.ok(panel, 'tapping an item opens its editor');
       panel.querySelector('[data-f="name"]').value = 'Wombat, large';
-      panel.querySelector('[data-f="price"]').value = '95';
+      const price = panel.querySelector('[data-f="price"]');
+      price.value = '95';
+      price.dispatchEvent(new W.Event('input'));
+      assert.match(panel.querySelector('[data-price-preview]').textContent, /\$104\.50/);
       panel.querySelector('[data-f="onHand"]').value = '4';
       panel.querySelector('[data-save]').click(); await wait(250);
 
       const it = T.items.find(x => x.id === 'i1');
       assert.equal(it.name, 'Wombat, large');
-      assert.equal(it.price, 95);
+      assert.equal(it.price, 104.50, 'A $95 ex GST edit saves $104.50');
       assert.deepEqual(it.stock, { hawthorn: 4 });
       assert.ok(T.movements.some(m => m.type === 'adjust' && m.after_qty === 4), 'a hand edit to the count is logged');
       console.log('4 item renamed, repriced and counted from one screen:', it.name, it.price, JSON.stringify(it.stock));
@@ -177,9 +180,26 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
       find.value = 'wombat'; find.dispatchEvent(new W.Event('input')); await wait(100);
       const row = d.querySelector('.item-row');
       assert.match(row.textContent.replace(/\s+/g,' '), /001/);
-      assert.match(row.textContent.replace(/\s+/g,' '), /\$95/);
+      assert.match(row.querySelector('.c-price').textContent, /\$95\s+ex GST/);
       assert.match(row.querySelector('.c-on').textContent.replace(/\s+/g,' ').trim(), /^4( on hand)?$/);
       console.log('5 the list shows number, price and on-hand without opening the item');
+    }
+
+    // $25.02 incl GST displays as $22.75 ex GST. Reapplying 10% to that
+    // rounded display price would incorrectly change the saved amount to $25.03.
+    {
+      const { d, T } = boot();
+      await wait(400);
+      d.querySelector('[data-view="stock"]').click(); await wait(80);
+      d.querySelector('[data-open="i2"]').click(); await wait(80);
+      const panel = d.querySelector('.item-edit');
+      assert.equal(panel.querySelector('[data-f="price"]').value, '22.75');
+      assert.match(panel.querySelector('[data-price-preview]').textContent, /\$25\.02/);
+      panel.querySelector('[data-f="name"]').value = 'Tube stock, small';
+      panel.querySelector('[data-save]').click(); await wait(200);
+      const item = T.items.find(x => x.id === 'i2');
+      assert.equal(item.name, 'Tube stock, small');
+      assert.equal(item.price, 25.02, 'A name-only edit preserves the exact historical price');
     }
 
     // --- a duplicate tag number is refused ---

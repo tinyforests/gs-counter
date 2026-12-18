@@ -97,7 +97,7 @@ const S_email=doc=>{const i=doc.getElementById('email');return i?(i.value||'(bla
   console.log('5 receipt button:', !!d.getElementById('receipt'));
   if(d.getElementById('receipt')){ d.getElementById('receipt').click(); await wait(30);
     const m=decodeURIComponent((W.__mailto||'').split('&body=')[1]||'');
-    assert.match(W.__mailto,/^mailto:kim%40example.com\?/); assert.match(m,/TOTAL\s+\$85/);
+    assert.match(W.__mailto,/^mailto:kim%40example.com\?/); assert.match(m,/TOTAL\s+\$93\.50/);
     console.log('5a mailto to:', (W.__mailto||'').slice(0,40));
     console.log('5b receipt:\n'+m.split('\n').map(l=>'    '+l).join('\n')); }
   console.log('5c', q('h1').textContent, '| sale row:', JSON.stringify(T.sales[0]));

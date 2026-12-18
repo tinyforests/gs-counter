@@ -138,8 +138,9 @@ function filter(value) {
     stockRows().forEach(row => assert.match(row.querySelector('.c-on').textContent, /not counted/, 'Catalogue entries do not invent on-hand stock'));
     search('Kangaroo Grass');
     assert.equal(stockRows().length, 2, 'A common-name query finds both formats through the real species catalogue');
-    const prices = stockRows().map(row => row.querySelector('.c-price').textContent).sort();
-    assert.deepEqual(prices, ['$22', '$4.40'], 'GST-inclusive catalogue prices are displayed without adding GST again');
+    const prices = stockRows().map(row => row.querySelector('.c-price').textContent.replace(/\s+/g, ' ')).sort();
+    assert.match(prices[0], /\$20 ex GST/, '14 cm plants show the tag price');
+    assert.match(prices[1], /\$4 ex GST/, 'Tubestock shows the tag price');
     stockRows().forEach(row => assert.match(row.querySelector('.c-name').textContent, /Themeda triandra/));
     search('Themeda triandra'); assert.equal(stockRows().length, 2);
     search('Tubestock'); assert.equal(stockRows().length, 340, 'Format search retains every species');

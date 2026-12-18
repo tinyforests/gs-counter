@@ -22,9 +22,12 @@ Items without a photo remain available by name and tag.
 
 ## Adding items to the shop
 
-In **Stock**, choose **Add a new item** and enter a name and final GST-inclusive
-price. Leave **Counter only** selected for a studio-only item. Choose **Objects**,
-**Books** or **Tools** and tap **Publish item** to list it on the shop at that price.
+In **Stock**, choose **Add a new item** and enter a name and the price before
+GST. Entering $80 shows $88 including GST. Check that total before you save.
+Show both prices on the tag, with the full price at least as prominent as the
+price before GST. Leave **Counter only** selected for a studio-only item.
+Choose **Objects**, **Books** or **Tools** and tap **Publish item** to list it
+on the shop with both prices.
 Objects are for Auburn collection. Books and tools can also be posted.
 Uncounted items are enquiry-only until a count is recorded. After publishing,
 use the new item's editor to add a photo and record the actual stock.

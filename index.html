@@ -89,6 +89,11 @@ input.small{width:100%;padding:12px;background:var(--panel);border:0;border-bott
 .item b{font-weight:500;line-height:1.2}
 .item .price-row{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px;margin-top:6px}
 .item .price{font-family:var(--mono);font-size:15px}
+.item .price small,.c-price small,.unit-note{font:400 13px/1.4 var(--sans);color:var(--ink-soft)}
+.unit-note{display:block;margin-top:2px}
+.price-preview{display:block;font:500 14px/1.45 var(--sans);color:var(--ink);margin:2px 0 10px}
+.price-preview:empty{display:none}
+.edit-grid .price-preview{margin:5px 0 0}
 .item .qty{background:var(--ink);color:var(--bg);font-family:var(--mono);font-size:13px;min-width:24px;min-height:24px;display:grid;place-items:center;padding:0 5px}
 .empty{padding:18px;background:var(--panel);color:var(--ink-soft);margin-bottom:16px}
 
@@ -102,6 +107,12 @@ input.small{width:100%;padding:12px;background:var(--panel);border:0;border-bott
 .total{display:flex;justify-content:space-between;align-items:baseline;padding:16px 0 4px}
 .total .lbl{font-size:15px;color:var(--ink-soft)}
 .total .num{font-family:var(--mono);font-size:30px;font-weight:500}
+.tax-summary{margin-top:12px}
+.tax-summary .tax-row{display:flex;justify-content:space-between;gap:12px;font-size:14px;color:var(--ink-soft);margin-top:4px}
+.tax-row span:last-child{font-family:var(--mono)}
+.tax-summary .total{gap:8px;flex-wrap:wrap;border-top:1px solid var(--line);margin-top:10px;padding-top:10px}
+.tax-summary .num{overflow-wrap:anywhere}
+.summary .tax-summary .num{font-size:22px}
 
 details.custom{margin:6px 0 10px}
 details.custom>summary{cursor:pointer;color:var(--ink-soft);padding:8px 0;list-style:none}
@@ -251,8 +262,9 @@ details.custom>summary::before{content:"+ ";}
   .stock-thumb{width:40px;height:40px}
   .item-row .c-name,.photo-queue-row .photo-item{gap:9px}
 }
-.item-row .meta{grid-area:meta;display:flex;gap:14px;align-items:baseline}
-.item-row .c-price{font-family:var(--mono);font-size:15px;color:var(--ink-soft)}
+.item-row .meta{grid-area:meta;display:flex;gap:2px 14px;align-items:baseline;flex-wrap:wrap;min-width:0}
+.item-row .c-price{font-family:var(--mono);font-size:15px;color:var(--ink);overflow-wrap:anywhere}
+.c-price small{white-space:nowrap}
 .item-row .c-on{font-family:var(--mono);font-size:20px;white-space:nowrap}
 .item-row.low .c-on{color:var(--danger);font-weight:500}
 .item-row .c-on .unit{font-family:var(--sans);font-size:13px;color:var(--ink-soft)}
@@ -400,7 +412,7 @@ label.field span,.stats span{font-family:var(--mono);font-size:11px;text-transfo
 <script src="config.js"></script>
 <script src="backend.js?v=915652eff8f9"></script>
 <script src="plant-species.js"></script>
-<script src="plant-picker.js?v=b9b501a9083f"></script>
+<script src="plant-picker.js?v=c1855d898dc4"></script>
 <script src="product-photos.js?v=a87e7181352b"></script>
 <script src="reports.js?v=76423e8665e6"></script>
 <script>
@@ -454,6 +466,45 @@ window.addEventListener("error", e => {
   const studioName = id => (ALL_STUDIOS.find(s => s.id === id) || {}).name || "—";
   const methodLabel = id => id === "square-online" ? "Square online" : (METHODS.find(m => m.id === id) || {}).label || id;
   const total = lines => lines.reduce((a,l) => a + l.price * l.qty, 0);
+  // Catalogue, reservations and payments always use the full retail price.
+  // Split GST once on the payable amount, never by summing rounded unit tax.
+  function splitPrice(amount){
+    const cents = Math.round(Number(amount) * 100);
+    const gst = Math.round(cents / 11);
+    return {net:(cents - gst) / 100, gst:gst / 100};
+  }
+  const tagPrice = amount => splitPrice(amount).net;
+  function retailFromTag(value, original){
+    const text = value.trim().replace(/^\$\s*/, "");
+    if (!/^(?:\d{1,8}(?:\.\d{1,2})?|\.\d{1,2})$/.test(text)) return NaN;
+    // Not every retail cent can be reconstructed from a rounded tag price.
+    if (original != null && Number(text) === tagPrice(original)) return Number(original);
+    const cents = Math.round(Number(text) * 100);
+    const gross = cents + Math.round(cents / 10);
+    return gross < 10000000000 ? gross / 100 : NaN;
+  }
+  function wirePricePreview(field, output, original){
+    if (!field || !output) return;
+    const update = () => {
+      const gross = retailFromTag(field.value, original);
+      output.textContent = Number.isFinite(gross)
+        ? money(gross) + " incl GST · " + money(splitPrice(gross).gst) + " GST"
+        : field.value.trim() ? "Enter a price with up to two decimal places." : "";
+    };
+    field.addEventListener("input", update);
+    update();
+  }
+  function unitTag(price){
+    return money(tagPrice(price)) + " <small>ex GST</small>";
+  }
+  function checkoutTotals(amount){
+    const {net,gst} = splitPrice(amount);
+    return `<div class="tax-summary">
+      <div class="tax-row"><span>Subtotal ex GST</span><span>${money(net)}</span></div>
+      <div class="tax-row"><span>GST (10%)</span><span>${money(gst)}</span></div>
+      <div class="total"><span class="lbl">Total incl GST</span><span class="num">${money(amount)}</span></div>
+    </div>`;
+  }
   function toast(msg){ $toast.textContent = msg; $toast.classList.remove("hidden"); clearTimeout(toast.t); toast.t = setTimeout(()=> $toast.classList.add("hidden"), 2600); }
   window.addEventListener("gs-cache-stale",()=>toast("Saved. Refresh to see the latest counts before your next sale."));
   const dayKey = d => { const x = new Date(d); return x.getFullYear()+"-"+String(x.getMonth()+1).padStart(2,"0")+"-"+String(x.getDate()).padStart(2,"0"); };
@@ -1190,8 +1241,9 @@ window.addEventListener("error", e => {
       <label class="field" id="${prefix}PlantFields" hidden><span>Pot size / plant format</span><select class="small" id="${prefix}Size"></select></label>
       <div class="custom-grid">
         <label class="field" style="margin:0"><span>Item name</span><input class="small" id="${prefix}Name" placeholder="e.g. Planter"></label>
-        <label class="field" style="margin:0"><span>$ incl. GST</span><input class="small" id="${prefix}Price" aria-label="Price including GST" inputmode="decimal" placeholder="0"></label>
+        <label class="field" style="margin:0"><span>$ ex GST</span><input class="small" id="${prefix}Price" aria-label="Price excluding GST" aria-describedby="${prefix}PricePreview" inputmode="decimal" autocomplete="off" placeholder="0.00"></label>
       </div>
+      <output class="price-preview" id="${prefix}PricePreview" for="${prefix}Price" aria-live="polite"></output>
       ${sale ? `<label class="row note" style="gap:8px"><input type="checkbox" id="cKeep" ${S.canWrite?"":"disabled"}> Save it to the item list too</label>` : ""}
       <div class="entry-footer">
         ${S.canWrite ? `<div id="${prefix}Listing" hidden>
@@ -1207,30 +1259,34 @@ window.addEventListener("error", e => {
         </div>` : ""}
         <button class="btn" id="${prefix}Add">Add</button>
       </div>
-      ${sale ? "" : '<p class="note" style="margin:4px 0">Write the next free number and the price on the tag. Enter the final price including GST. Counter won’t add it again.</p>'}
+      ${sale ? "" : '<p class="note" style="margin:4px 0">Enter the price before GST. Put the tag number and both prices on the tag, with the full price clearly visible.</p>'}
     </details>` : ""}`;
   }
 
+  function mountEntry(prefix){
+    const field = suffix => document.getElementById(prefix + suffix);
+    wirePricePreview(field('Price'),field('PricePreview'));
+    window.GSPlantPicker?.mount(field('PlantPicker'), prefix, () => S.items, tagPrice);
+  }
+
   function newItemEntry(prefix){
-    const plant = window.GSPlantPicker?.readPlant?.(prefix, S.items);
+    const plant = window.GSPlantPicker?.readPlant?.(prefix, S.items, retailFromTag);
     if (plant) return plant;
     const name = document.getElementById(prefix+"Name").value.trim();
     const category = document.getElementById(prefix+"Category")?.value;
-    const rawPrice = document.getElementById(prefix+"Price").value;
+    const price = retailFromTag(document.getElementById(prefix+"Price").value);
     if (category) {
       if (!S.canWrite || !S.db?.createShopItem || document.getElementById(prefix+"Category").disabled
         || !["objects","books","tools"].includes(category)
         || (prefix === "c" && !document.getElementById("cKeep").checked)) {
         return {error:"Save the item to Counter to publish it. Refresh if the shop is unavailable."};
       }
-      const amount = rawPrice.trim().replace(/^\$\s*/, "");
-      if (!name || !/^(?:\d{1,8}(?:\.\d{1,2})?|\.\d{1,2})$/.test(amount) || !(Number(amount)>0)) {
+      if (!name || !(price > 0)) {
         return {error:"Enter an item name and a price above zero with up to two decimal places."};
       }
-      return {name,price:Number(amount),plant:{},category};
+      return {name,price,plant:{},category};
     }
-    const price = parseFloat(rawPrice.replace(/[^0-9.]/g,""));
-    if (!name || !(price >= 0)) return {error:"Give it a name and a price."};
+    if (!name || !(price >= 0)) return {error:"Give it a name and a price with up to two decimal places."};
     return {name,price,plant:{}};
   }
 
@@ -1283,11 +1339,11 @@ window.addEventListener("error", e => {
       ${customerHistory(d.name)}
       ${catalogueTools('c', S.scan||"", 'Name or tag', 'Find an item for this sale', true, !S.items.length || noMatch)}
       ${d.lines.length ? `<div class="basket">
-        ${d.lines.map((l,idx) => `<div class="line"><span class="name">${saleLineThumbnail(l)}<span>${esc(l.name)}</span></span>
+        ${d.lines.map((l,idx) => `<div class="line"><span class="name">${saleLineThumbnail(l)}<span>${esc(l.name)}<small class="unit-note">${money(tagPrice(l.price))} ex GST each</small></span></span>
           <button class="qtybtn" data-dec="${idx}" aria-label="One less">−</button><span class="qtyn">${l.qty}</span>
           <button class="qtybtn" data-inc="${idx}" aria-label="One more">+</button>
-          <span class="amt">${money(l.price*l.qty)}</span></div>`).join("")}
-        <div class="total"><span class="lbl">Total</span><span class="num">${money(t)}</span></div>
+          <span class="amt">${money(l.price*l.qty)}<small class="unit-note">incl GST</small></span></div>`).join("")}
+        ${checkoutTotals(t)}
       </div>` : ""}
       <div class="actions sale-actions">
         <button class="btn ghost" id="back">Back</button>
@@ -1300,7 +1356,7 @@ window.addEventListener("error", e => {
           const left = h === null ? "" : `<span class="left ${isLow(i)?"low":""}">${h - q} left${h - q <= 0 ? " — out of stock" : ""}</span>`;
           return `<button class="item ${q?"in":""}" data-id="${esc(i.id)}">${stockThumbnail(i)}
             <span class="item-copy"><b>${esc(i.name)}</b>${i.sku?`<span class="sku">${esc(i.sku)}</span>`:""}${left}
-              <span class="price-row"><span class="price">${money(i.price)}</span>${q?`<span class="qty">×${q}</span>`:""}</span>
+              <span class="price-row"><span class="price">${unitTag(i.price)}</span>${q?`<span class="qty">×${q}</span>`:""}</span>
             </span></button>`;
         }).join("")}</div>` :
         `<div class="empty">${S.scan ? "Nothing matches that." : "No items yet. Add one above, or build the list under <b>Stock</b>."}</div>`}`;
@@ -1354,7 +1410,7 @@ window.addEventListener("error", e => {
       d.lines.push({itemId,name,price,qty:1,...(itemId ? plant : {})});
       render();
     };
-    window.GSPlantPicker?.mount(document.getElementById("cPlantPicker"), "c", () => S.items);
+    mountEntry("c");
     document.getElementById("back").onclick = () => { S.step = 1; render(); };
     document.getElementById("next").onclick = prepareCheckout;
     mountSaleThumbnails();
@@ -1369,7 +1425,8 @@ window.addEventListener("error", e => {
       <div class="summary">
         <div class="row split"><span class="who">${esc(d.name)}</span><span class="meta">${d.lines.reduce((a,l)=>a+l.qty,0)} item${d.lines.reduce((a,l)=>a+l.qty,0)===1?"":"s"}</span></div>
         ${contact ? `<div class="meta">${esc(contact)}</div>` : ""}
-        ${d.lines.map(l => `<div class="meta payment-item">${saleLineThumbnail(l)}<span>${esc(l.name)}${l.qty>1?" ×"+l.qty:""}</span></div>`).join("")}
+        ${d.lines.map(l => `<div class="meta payment-item">${saleLineThumbnail(l)}<span>${esc(l.name)}${l.qty>1?" ×"+l.qty:""} · ${money(tagPrice(l.price))} ex GST each</span></div>`).join("")}
+        ${checkoutTotals(t)}
       </div>
       <div class="pay">
         ${METHODS.map(m => `<button data-m="${m.id}" aria-pressed="${d.method===m.id}" ${S.saving || d.checkoutStatus === "payment_pending" ? "disabled" : ""}>${m.label}<small>Start ${m.sub.toLowerCase()}</small></button>`).join("")}
@@ -1381,7 +1438,8 @@ window.addEventListener("error", e => {
         <button class="btn ghost" id="back" ${S.saving ? "disabled" : ""}>${d.checkoutStatus === "payment_pending" ? "No payment taken — reconcile" : "Cancel reservation"}</button>
         <button class="btn" id="finish" ${d.method && !S.saving && S.canWrite ?"":"disabled"}>${S.saving ? "Recording…" : "Record sale"}</button>
       </div>
-      ${S.canWrite ? "" : `<p class="note">You can view the sales book but not record sales. Ask Tyson for interact access.</p>`}`;
+      ${!S.canWrite ? '<p class="note" role="alert">This sign-in is read-only. Keep this checkout open and ask a steward with sales access to check it. Do not take payment again.</p>'
+        : d.recordDenied ? '<p class="note" role="alert">Counter couldn’t confirm this sale. If already paid, keep the reservation and do not take payment again. Check your steward sign-in, then retry Record sale on this same checkout.</p>' : ""}`;
     $app.querySelectorAll("[data-m]").forEach(b => b.onclick = () => startPayment(b.dataset.m));
     const $note = document.getElementById("note"); $note.oninput = () => d.note = $note.value;
     document.getElementById("back").onclick = cancelCheckout;
@@ -1453,7 +1511,8 @@ window.addEventListener("error", e => {
   }
   async function finish(){
     const d = S.draft;
-    if (!S.db || S.saving || !d.method || !d.lines.length || d.checkoutStatus!=="payment_pending") return;
+    if (!S.db || !S.canWrite || S.saving || !d.method || !d.lines.length || d.checkoutStatus!=="payment_pending") return;
+    d.recordDenied = false;
     S.saving = true; render();
     const doc=draftSale();
     let ok = false, saved;
@@ -1462,7 +1521,9 @@ window.addEventListener("error", e => {
       try { saved = await S.db.recordSale(d.saleId, doc); ok = true; }
       catch(e){
         if (e && e.code === "unavailable" && attempt === 0) { await new Promise(r => setTimeout(r, 600 + Math.random()*600)); continue; }
-        if (e && e.code === "invalid_argument") { S.canWrite = false; }
+        // A rejected request isn't a new account permission. Keep the same
+        // reservation available for a retry, still authorised by the server.
+        if (e?.code === "invalid_argument") { d.recordDenied = true; break; }
         toast(e && e.code === "conflict" ? e.message : "Couldn't confirm the sale. Retry without changing its details.");
         break;
       }
@@ -1507,11 +1568,13 @@ window.addEventListener("error", e => {
 
   /* ---------- receipt ---------- */
   function receiptText(s){
+    const {net,gst} = splitPrice(s.total);
     const when = new Date(s.createdAt).toLocaleString("en-AU", { weekday:"long", day:"numeric", month:"long", year:"numeric", hour:"numeric", minute:"2-digit" });
     const W = 42;
     const row = (left, right) => left + " ".repeat(Math.max(1, W - left.length - right.length)) + right;
     const lines = (s.lines || []).map(l =>
-      row(l.name + (l.qty > 1 ? "  x" + l.qty : ""), money(l.price * l.qty)));
+      row(l.name + (l.qty > 1 ? "  x" + l.qty : ""), money(l.price * l.qty)) +
+      "\n  " + money(tagPrice(l.price)) + " ex GST each");
     const studio = STUDIOS.find(x => x.id === s.studio) || {};
     return [
       `Hello ${String(s.customerName || "").split(" ")[0]},`,
@@ -1525,6 +1588,8 @@ window.addEventListener("error", e => {
       "-".repeat(W),
       ...lines,
       "-".repeat(W),
+      row("Subtotal ex GST", money(net)),
+      row("GST (10%)", money(gst)),
       row("TOTAL", money(s.total)),
       ``,
       `Paid by ${methodLabel(s.method)}`,
@@ -2066,7 +2131,7 @@ window.addEventListener("error", e => {
       ${photoMode || q ? '' : `<div class="stock-tools">
         <div class="stats">
           <div><b>${units}</b><span>units on hand</span></div>
-          <div><b>${money(value)}</b><span>at retail</span></div>
+          <div><b>${money(value)}</b><span>retail incl GST</span></div>
           <div><b>${low.length}</b><span>running low</span></div>
         </div>
         <div class="filters">
@@ -2077,7 +2142,7 @@ window.addEventListener("error", e => {
       </div>
       ${low.length ? `<div class="banner">Running low: ${low.map(i => `${esc(i.name)} (${onHand(i)})`).join(", ")}</div>` : ""}
       ${tracked.length === 0 && S.items.length ? `<div class="banner">Nothing is counted here yet. Run a stocktake to set the opening numbers.</div>` : ""}`}
-      ${S.stockFilter === 'plants' && !q ? '<p class="note">Plant prices include GST. “Not counted” means an on-hand quantity has not been recorded.</p>' : ''}
+      ${S.stockFilter === 'plants' && !q ? '<p class="note">“Not counted” means an on-hand quantity has not been recorded.</p>' : ''}
       ${photoMode ? `<div class="photo-queue-header">
         <p class="note" id="photoQueueCount" role="status">${photoQueue.failed ? 'Couldn’t load ' + photoLabel + '. Please try again.' : !photoQueue.rows ? 'Checking ' + photoLabel + '…' : photoCountText(missing.length)}</p>
         <button class="btn text" id="reloadPhotos" ${!photoQueue.rows && !photoQueue.failed?'disabled':''}>${photoQueue.failed?'Retry':'Refresh list'}</button>
@@ -2160,10 +2225,10 @@ window.addEventListener("error", e => {
           S.editItem = ref.id;
           render();
         }
-        toast(`${name} is ${num} — write ${num} and ${money(price)} on the tag.`);
+        toast(`Tag ${num} · ${money(price)} incl GST · ${money(tagPrice(price))} ex GST`);
       } catch(e){ toast("Couldn't add that."); }
     };
-    window.GSPlantPicker?.mount(document.getElementById("nPlantPicker"), "n", () => S.items);
+    mountEntry("n");
 
     if (S.stockMode === "history" && !q) {
       const h = document.createElement("div");
@@ -2188,7 +2253,7 @@ window.addEventListener("error", e => {
         <span class="c-no">${i.sku ? esc(i.sku) : "—"}</span>
         <button class="c-name" data-open="${esc(i.id)}">${stockThumbnail(i)}<span>${esc(i.name)}</span></button>
         <span class="meta">
-          <span class="c-price">${money(i.price)}</span>
+          <span class="c-price">${unitTag(i.price)}</span>
           <span class="c-on">${h === null ? "—" : h}<small class="unit"> ${h === null ? "not counted" : "on hand"}</small></span>
         </span>
         <span class="c-act">${S.canWrite ? `
@@ -2206,7 +2271,8 @@ window.addEventListener("error", e => {
         <div class="edit-grid">
           <label class="field" style="margin:0"><span>Name</span><input class="small" data-f="name" value="${esc(i.name)}"></label>
           <label class="field" style="margin:0"><span>Tag no.</span><input class="small" data-f="sku" inputmode="numeric" value="${esc(i.sku||"")}"></label>
-          <label class="field" style="margin:0"><span>Price $ (incl. GST)</span><input class="small" data-f="price" inputmode="decimal" value="${esc(i.price)}"></label>
+          <div><label class="field" style="margin:0"><span>Price $ ex GST</span><input class="small" data-f="price" id="editPrice" aria-describedby="editPricePreview" inputmode="decimal" autocomplete="off" value="${esc(tagPrice(i.price))}"></label>
+          <output id="editPricePreview" class="price-preview" data-price-preview for="editPrice" aria-live="polite"></output></div>
           <label class="field" style="margin:0"><span>Warn at</span><input class="small" data-f="lowAt" inputmode="numeric" value="${esc(i.lowAt ?? 0)}"></label>
           <label class="field" style="margin:0"><span>On hand</span><input class="small" data-f="onHand" inputmode="decimal" value="${h === null ? "" : h}" placeholder="not counted"></label>
           ${i.scientificName ? `<label class="field" style="margin:0"><span>Scientific name</span><input class="small" value="${esc(i.scientificName)}" readonly></label>
@@ -2228,6 +2294,7 @@ window.addEventListener("error", e => {
     const id = panel.dataset.edit;
     const val = f => (panel.querySelector(`[data-f="${f}"]`) || {}).value;
     const item = S.items.find(row => row.id === id);
+    wirePricePreview(panel.querySelector('[data-f="price"]'),panel.querySelector('[data-price-preview]'),item?.price);
     if (item && !item.archived && S.canWrite && window.GSProductPhotos) {
       const host = panel.querySelector(item.scientificName ? '[data-plant-photo]' : '[data-product-photo]');
       window.GSProductPhotos.mount(host, { item, canWrite:S.canWrite, db:S.db });
@@ -2236,9 +2303,8 @@ window.addEventListener("error", e => {
     panel.querySelector("[data-save]").onclick = async () => {
       const name = String(val("name") || "").trim();
       if (!name) { toast("Item needs a name."); return; }
-      const price = item?.scientificName && window.GSPlantPicker?.plantPrice
-        ? window.GSPlantPicker.plantPrice(val("price")) : parseFloat(String(val("price")).replace(/[^0-9.]/g,""));
-      if (!(price >= 0)) { toast("Price needs to be a number."); return; }
+      const price = retailFromTag(val("price"), item?.price);
+      if (!(price >= 0)) { toast("Enter a price with up to two decimal places."); return; }
       const plantSize = item?.plantSize;
       if (item && item.scientificName && (!(price > 0) || !plantSize)) { toast("Give this plant a pot size and a price above zero."); return; }
       const lowAt = parseFloat(String(val("lowAt")).replace(/[^0-9.]/g,"")) || 0;

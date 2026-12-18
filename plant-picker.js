@@ -15,23 +15,23 @@
     }
     return byName;
   }
-  function plantPrice(value) {
-    const text = value.trim().replace(/^\$\s*/, '');
-    return /^(?:\d{1,8}(?:\.\d{1,2})?|\.\d{1,2})$/.test(text) ? Number(text) : 0;
-  }
   function validName(value) {
     return Array.from(clean(value)).length <= 150 && /\p{L}/u.test(value) &&
       !/[\p{Cc}\p{Cf}@<>]/u.test(value) && !value.includes('://') && !/\bwww\./i.test(value) &&
       !/(?:\d[\s().+-]*){8}/u.test(value) && !/(?:^|\s)(?:14\s*cm(?:\s+pot)?|tubestock)$/i.test(value.trim());
   }
   const label = p => p.scientificName + (p.commonNames.length ? ' — ' + p.commonNames[0] : '');
-  const priceLabel = f => '$' + Number(f.price).toFixed(2) + ' incl. GST';
-  function mount(host, prefix, getItems = () => []) {
+  function mount(host, prefix, getItems, tagPrice) {
     if (!host || !formats.length) return;
     const byId = suffix => document.getElementById(prefix + suffix);
     const adder = host.closest('details.custom');
     const heading = adder.querySelector('summary');
     const name = byId('Name'), price = byId('Price'), keep = byId('Keep');
+    const priceLabel = f => '$' + tagPrice(f.price).toFixed(2) + ' ex GST';
+    function setPrice(value) {
+      price.value = value;
+      price.dispatchEvent(new Event('input', {bubbles:true}));
+    }
     const fields = byId('PlantFields'), submit = byId('Add');
     const listing = byId('Listing'), category = byId('Category'), publication = byId('Publication');
     const actions = byId('EntryActions');
@@ -113,7 +113,8 @@
       }
       details.open = false;
       delete name.dataset.scientificName;
-      name.value = entry.value = size.value = price.value = '';
+      name.value = entry.value = size.value = '';
+      setPrice('');
       mode(plant, plant);
       (plant ? entry : name).focus();
     }
@@ -124,7 +125,7 @@
     formats.forEach(f => size.append(new Option(f.label + ' · ' + priceLabel(f), f.id)));
     size.onchange = () => {
       const format = formats.find(f => f.id === size.value);
-      if (format) document.getElementById(prefix + 'Price').value = format.price;
+      setPrice(format ? tagPrice(format.price) : '');
     };
     const details = document.createElement('details');
     details.className = 'plant-picker';
@@ -156,7 +157,8 @@
         button.addEventListener('click', () => {
           mode(true, false);
           name.value = label(p); name.dataset.scientificName = p.scientificName;
-          size.value = price.value = '';
+          size.value = '';
+          setPrice('');
           details.open = false;
           size.focus();
         });
@@ -179,7 +181,7 @@
     if (name.value !== scientificName && !name.value.startsWith(scientificName + ' — ')) return {};
     return { scientificName };
   }
-  function readPlant(prefix, items) {
+  function readPlant(prefix, items, retailFromTag) {
     const entry = document.getElementById(prefix + 'Botanical');
     const fresh = entry && !entry.closest('label').hidden;
     const selected = fieldsFor(prefix);
@@ -190,13 +192,13 @@
     const scientificName = match?.scientificName || rawName;
     const plantSize = document.getElementById(prefix + 'Size').value;
     const format = formats.find(f => f.id === plantSize);
-    const price = plantPrice(document.getElementById(prefix + 'Price').value);
+    const price = retailFromTag(document.getElementById(prefix + 'Price').value);
     if (!format || !price) return {error:'Choose a plant size and enter a positive price with up to two decimal places.'};
     const existing = items.find(i => !i.archived && normalise(i.scientificName) === normalise(scientificName)
       && normalise(i.plantSize) === normalise(plantSize));
     const display = fresh ? (match ? label(match) : scientificName) : document.getElementById(prefix + 'Name').value.trim();
     return {name:display + ' · ' + format.label, price, plant:{scientificName, plantSize}, existing};
   }
-  window.GSPlantPicker = {mount, readPlant, plantPrice, normalise,
+  window.GSPlantPicker = {mount, readPlant, normalise,
     formatLabel:id => (formats.find(f => f.id === id) || {}).label || id};
 })();

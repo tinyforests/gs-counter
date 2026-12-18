@@ -94,7 +94,10 @@ const S_email=doc=>{const i=doc.getElementById('email');return i?(i.value||'(bla
   console.log('2', q('h1').textContent, '| walk-in button gone:', !d.getElementById('walkin'), '| next disabled with no name:', d.getElementById('next').disabled);
   d.querySelector('[data-view="stock"]').click(); await wait(40);
   d.getElementById('nName').value='Wombat, small'; d.getElementById('nPrice').value='85';
+  q('#nPrice').dispatchEvent(new W.Event('input'));
+  assert.match(q('#nPricePreview').textContent,/\$93\.50/);
   d.getElementById('nAdd').click(); await wait(120);
+  assert.equal(T.items[0].price,93.5,'Counter-only items store the GST-inclusive unit price');
   console.log('3 item row:', JSON.stringify(T.items[0]));
   // sale by tag number
   d.querySelector('[data-view="sale"]').click(); await wait(40);
@@ -129,9 +132,18 @@ const S_email=doc=>{const i=doc.getElementById('email');return i?(i.value||'(bla
   d.getElementById('email').value='kim@example.com'; d.getElementById('email').dispatchEvent(new W.Event('input'));
   d.getElementById('phone').value='0412 345 678'; d.getElementById('phone').dispatchEvent(new W.Event('input'));
   d.getElementById('next').click(); await wait(40);
+  assert.match(q('.item .price').textContent,/\$85\s+ex GST/);
   const sc=d.getElementById('scan'); sc.value='001'; sc.dispatchEvent(new W.KeyboardEvent('keydown',{key:'Enter'})); await wait(60);
+  function checkTotals(text) {
+    assert.match(text,/Subtotal ex GST\s*\$85\b/);
+    assert.match(text,/GST \(10%\)\s*\$8\.50/);
+    assert.match(text,/Total incl GST\s*\$93\.50/);
+  }
+  checkTotals(q('.basket').textContent);
+  assert.match(q('#next').textContent,/\$93\.50/);
   console.log('4 basket:', (q('.total')||{}).textContent);
   d.getElementById('next').click(); await wait(40);
+  checkTotals(q('#app').textContent);
   d.querySelector('[data-m="square"]').click(); await wait(30);
   d.getElementById('note').value='asked about a front garden'; d.getElementById('note').dispatchEvent(new W.Event('input'));
   d.getElementById('finish').click(); await wait(250);
@@ -139,10 +151,15 @@ const S_email=doc=>{const i=doc.getElementById('email');return i?(i.value||'(bla
   assert.equal(saleRpcCalls.length,2,'Lost response retries the atomic RPC');
   assert.deepEqual(saleRpcCalls[0],saleRpcCalls[1],'Retry keeps the exact ID and payload');
   assert.equal(T.sales.length,1,'Uncertain transport produces exactly one sale');
+  assert.equal(T.sales[0].lines[0].price,93.5);
+  assert.equal(T.sales[0].total,93.5,'Retrying does not add GST again');
   console.log('5 receipt button:', !!d.getElementById('receipt'));
   if(d.getElementById('receipt')){ d.getElementById('receipt').click(); await wait(30);
     const m=decodeURIComponent((W.__mailto||'').split('&body=')[1]||'');
-    assert.match(W.__mailto,/^mailto:kim%40example.com\?/); assert.match(m,/TOTAL\s+\$85/);
+    assert.match(W.__mailto,/^mailto:kim%40example.com\?/);
+    assert.match(m,/Subtotal ex GST\s+\$85\b/);
+    assert.match(m,/GST \(10%\)\s+\$8\.50/);
+    assert.match(m,/TOTAL\s+\$93\.50/);
     console.log('5a mailto to:', (W.__mailto||'').slice(0,40));
     console.log('5b receipt:\n'+m.split('\n').map(l=>'    '+l).join('\n')); }
   console.log('5c', q('h1').textContent, '| sale row:', JSON.stringify(T.sales[0]));

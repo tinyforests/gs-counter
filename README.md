@@ -59,6 +59,17 @@ The jsdom exercises print observed behavior and assert key receipt and sign-in o
 
 Read [ARCHITECTURE.md](ARCHITECTURE.md) before changing the data mapping or stock behavior. The live custom domain is `counter.gardenerandson.com`.
 
+## Tag prices and checkout
+
+Stewards enter the price before GST in Stock and New sale. Check the full
+price shown below the field before saving. For example, $80 becomes $88
+including $8 GST. Use the total including GST when taking payment.
+
+The catalogue, sale lines and reservations keep their GST-inclusive values.
+Counter calculates the GST component once on the final sale amount, rounded
+to the nearest cent. The subtotal can differ by a cent from adding rounded
+unit prices. Editing a name or count preserves the original retail price.
+
 ## Plants of Place species in Counter
 
 The sale screen's **Something not on the list** and Stock's **Add a new item**
@@ -67,9 +78,8 @@ Scientific qualifiers and subspecies are preserved. The ecological list does
 not assert that a plant is on hand.
 
 Tyson confirmed these prices on 9 December 2026: **tubestock $4 + GST ($4.40)**
-and **14 cm pots $20 + GST ($22)**. Choosing a format fills its GST-inclusive
-price; ordinary staff price adjustments remain possible. Counter sums the saved
-prices directly and does not add GST again. Existing saved prices are preserved.
+and **14 cm pots $20 + GST ($22)**. Choosing a format fills its price before
+GST and shows the full retail price. Staff can adjust the price before saving.
 14 cm plants are for Auburn collection only; tubestock can be posted at the
 confirmed flat postage rate of **$13.95 including GST per order**. All 340 taxa may be
 preordered online. Counter continues to record the in-studio payment method
