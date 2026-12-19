@@ -133,7 +133,7 @@
       .gs-reports button{min-height:48px}.gs-reports :focus-visible{outline:3px solid var(--accent);outline-offset:3px}
       .gs-reports .reports-presets,.gs-reports .reports-actions{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}
       .gs-reports .reports-totals{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:12px;margin:20px 0}
-      .gs-reports .reports-totals div{padding:14px;background:var(--panel)}.gs-reports .reports-totals strong{display:block;font-size:25px;font-family:var(--mono);overflow-wrap:anywhere}
+      .gs-reports .reports-totals button{padding:14px;background:var(--panel);border:1px solid var(--line);text-align:left;color:var(--ink);font:inherit;cursor:pointer}.gs-reports .reports-totals button:hover{border-color:var(--accent)}.gs-reports .reports-totals button span::after{content:' ↗';font-weight:400}.gs-reports .reports-totals strong{display:block;font-size:25px;font-family:var(--mono);overflow-wrap:anywhere}
       .gs-reports .reports-totals span{display:block;font-size:14px}.gs-reports .reports-table{overflow-x:auto;max-width:100%}
       .gs-reports table{width:100%;border-collapse:collapse;min-width:580px}.gs-reports th,.gs-reports td{text-align:right;padding:12px 10px;border-bottom:1px solid var(--line)}
       .gs-reports th:first-child,.gs-reports td:first-child{text-align:left}.gs-reports caption{text-align:left;margin-bottom:10px}
@@ -155,7 +155,7 @@
       if (generation !== state.generation) return;
       const data = normalise(response, range);
       state.data = data; state.applied = { ...range }; state.loadedAt = Date.now();
-      state.summaryLimit = state.salesLimit = state.notesLimit = PAGE;
+      state.summaryLimit = state.salesLimit = state.notesLimit = state.visitorsLimit = PAGE;
     } catch (_) {
       if (generation !== state.generation) return;
       state.error = 'Could not load a complete report. Check your connection and try Apply dates again.';
@@ -205,20 +205,25 @@
     controls.append(field('Summary grouping',select(state,'group',[['day','Daily'],['week','Weekly — Monday start'],['month','Monthly']],value=>{state.group=value;state.summaryLimit=PAGE;draw(state)})));
     controls.append(field('Sales channel',select(state,'channel',[['all','All sales'],['studio','In studio'],['online','Online store']],value=>{state.channel=value;state.salesLimit=PAGE;draw(state)})));host.append(controls);
     const sales=filteredSales(state),live=sales.filter(s=>!s.voided),notes=filteredNotes(state),groups=summaries(state,sales);
+    const listedSales=state.salesStatus==='recorded'?live:sales;
+    const visitRecords=[...state.data.visits.map(v=>({...v,source:'manual'})),...state.data.sales.filter(countsAsVisit).map(s=>({id:s.id,day:s.day,studio:s.studio,at:s.createdAt,source:'buyer'}))].sort((a,b)=>b.day.localeCompare(a.day)||Number(b.at)-Number(a.at));
     const total=live.reduce((sum,s)=>sum+cents(s.total),0),invoices=live.filter(s=>s.method==='invoice');
     const totals=el('div',undefined,'reports-totals');
     const visitors=groups.reduce((count,group)=>count+group.visitors,0);
     for (const [key,value,label] of [['visitors',visitors,'Visitors recorded'],['sales',live.length,'Recorded sales'],['amount',money(total),'Recorded amount · AUD'],['notes',state.data.notes.length,'Notes & requests']]) {
-      const card=el('div');card.dataset.reportTotal=key;card.append(el('strong',String(value)),el('span',label));totals.append(card);
+      const sectionKey=key==='amount'?'sales':key;
+      const card=el('button');card.type='button';card.dataset.reportTotal=key;card.setAttribute('aria-controls','gsReportSection-'+sectionKey);card.setAttribute('aria-label',`${value} ${label} — view matching records`);
+      card.onclick=()=>{state.section=sectionKey;if(sectionKey==='sales'){state.salesStatus='recorded';state.salesLimit=PAGE}if(sectionKey==='notes'){state.notesSearch='';state.noteType='all';state.noteStatus='all';state.notesLimit=PAGE}if(sectionKey==='visitors')state.visitorsLimit=PAGE;draw(state);const section=host.querySelector('#gsReportSection-'+sectionKey);section.tabIndex=-1;section.focus({preventScroll:true});section.scrollIntoView?.({block:'start'});};
+      card.append(el('strong',String(value)),el('span',label));totals.append(card);
     }
     host.append(totals,el('p',`Visitors include manual entries plus one buyer per in-studio sale from 12:25 pm Melbourne time on 17 December 2026. Online orders and voided sales add no visitors. The channel filter changes sales totals only.${invoices.length?' Includes '+invoices.length+' invoice record'+(invoices.length===1?'':'s')+' totalling '+money(invoices.reduce((sum,s)=>sum+cents(s.total),0))+'. Invoices are pay later; they do not confirm payment was collected.':''} Recorded amounts are not a reconciliation of cash collected, payments or refunds.`,'note'));
     const sections=el('div',undefined,'reports-actions');sections.setAttribute('role','group');sections.setAttribute('aria-label','Report details');
-    for(const [key,label] of [['summary','Summary'],['sales','Sales'],['notes','Notes']]){
+    for(const [key,label] of [['summary','Summary'],['visitors','Visitors'],['sales','Sales'],['notes','Notes']]){
       const b=button(label,()=>{state.section=key;draw(state)},'section-'+key);b.setAttribute('aria-pressed',String(state.section===key));b.setAttribute('aria-controls','gsReportSection-'+key);sections.append(b);
     }
     host.append(sections);
-    const sectionHosts={};for(const key of ['summary','sales','notes']){const section=el('section');section.id='gsReportSection-'+key;section.dataset.reportSection=key;section.hidden=state.section!==key;sectionHosts[key]=section;host.append(section)}
-    const summaryHost=sectionHosts.summary,salesHost=sectionHosts.sales,notesHost=sectionHosts.notes;
+    const sectionHosts={};for(const key of ['summary','visitors','sales','notes']){const section=el('section');section.id='gsReportSection-'+key;section.dataset.reportSection=key;section.hidden=state.section!==key;sectionHosts[key]=section;host.append(section)}
+    const summaryHost=sectionHosts.summary,visitorsHost=sectionHosts.visitors,salesHost=sectionHosts.sales,notesHost=sectionHosts.notes;
     summaryHost.append(el('h2','Activity summary'),el('p','Zero means no records were logged; it does not show whether the studio was open.','note'));
     const wrap=el('div',undefined,'reports-table');wrap.tabIndex=0;wrap.setAttribute('role','region');wrap.setAttribute('aria-label','Activity summary table; scroll horizontally on small screens');
     const period=state.group==='day'?'day':state.group==='week'?'week':'month';
@@ -227,16 +232,21 @@
     const body=el('tbody');for(const g of groups.slice(0,state.summaryLimit)){const row=el('tr');for(const value of [g.from===g.to?dateLabel(g.from):dateLabel(g.from)+' – '+dateLabel(g.to),g.visitors,g.sales,money(g.amount),g.notes])row.append(el('td',String(value)));body.append(row)}table.append(body);wrap.append(table);summaryHost.append(wrap);
     more(summaryHost,state,'summary',groups.length);
     if(state.downloads?.save)summaryHost.append(button('Download summary CSV',()=>download(state,'summary',groups,sales,notes),'csv-summary'));
+    visitorsHost.append(el('h2','Recorded visitors'),el('p',`${visitRecords.length} visits in the selected dates and studio. Manual visitor entries and buyer visits recorded from sales are listed separately. This is independent of the sales channel.`,'note'));
+    const visitorList=el('div');visitorList.dataset.reportVisitors='';
+    for(const v of visitRecords.slice(0,state.visitorsLimit)){const article=el('article',undefined,'reports-record');article.append(el('h3',`${stamp(v,'at')} · ${v.source==='buyer'?'Buyer visit':'Manual visitor entry'}`),el('p',studioName(state,v.studio),'note'));visitorList.append(article)}
+    if(!visitRecords.length)visitorList.append(el('p','No recorded visitors match these dates.','reports-empty'));visitorsHost.append(visitorList);more(visitorsHost,state,'visitors',visitRecords.length);
     salesHost.append(el('h2','Individual sales'),el('p',`${sales.length} matching records, including ${sales.length-live.length} voided. Dates and times are Melbourne time.`,'note'));
+    const saleControls=el('div',undefined,'reports-filters');saleControls.append(field('Records',select(state,'salesStatus',[['all','All records (including voided)'],['recorded','Recorded sales only']],value=>{state.salesStatus=value;state.salesLimit=PAGE;draw(state)})));salesHost.append(saleControls);
     const saleList=el('div');saleList.dataset.reportSales='';
-    for(const s of sales.slice(0,state.salesLimit)){
+    for(const s of listedSales.slice(0,state.salesLimit)){
       const article=el('article',undefined,'reports-record');article.append(el('h3',`${stamp(s,'createdAt')} · ${s.customerName||'Customer not recorded'}`));
       article.append(el('p',`${studioName(state,s.studio)} · ${method(s.method)} · ${money(cents(s.total))}${s.voided?' · Voided — excluded from totals':''}`));
       article.append(el('p',(s.lines||[]).map(l=>`${l.qty||1} × ${l.name||'Item'}`).join(', ')));
       if(s.note)article.append(el('p','Sale note: '+s.note));saleList.append(article);
     }
-    if(!sales.length)saleList.append(el('p','No sales match this range and channel.','reports-empty'));salesHost.append(saleList);more(salesHost,state,'sales',sales.length);
-    if(state.downloads?.save)salesHost.append(button('Download sales CSV',()=>download(state,'sales',groups,sales,notes),'csv-sales'));
+    if(!listedSales.length)saleList.append(el('p','No sales match this range and channel.','reports-empty'));salesHost.append(saleList);more(salesHost,state,'sales',listedSales.length);
+    if(state.downloads?.save)salesHost.append(button('Download sales CSV',()=>download(state,'sales',groups,listedSales,notes),'csv-sales'));
     notesHost.append(el('h2','Notes & requests'),el('p','Only notes and requests recorded within the applied dates and studio are shown. Open requests from earlier dates are not included. Search and filters below affect this list and its CSV only.','note'));
     const noteControls=el('div',undefined,'reports-filters'),search=el('input');search.type='search';search.name='notesSearch';search.value=state.notesSearch;search.placeholder='Text or recorded by';search.oninput=()=>{state.notesSearch=search.value;state.notesLimit=PAGE;draw(state)};
     noteControls.append(field('Search notes',search),field('Type',select(state,'noteType',[['all','All types'],['note','Notes'],['request','Requests']],value=>{state.noteType=value;state.notesLimit=PAGE;draw(state)})),field('Status',select(state,'noteStatus',[['all','All statuses'],['open','Open'],['done','Done']],value=>{state.noteStatus=value;state.notesLimit=PAGE;draw(state)})));notesHost.append(noteControls);
@@ -248,14 +258,14 @@
     if(focusName){const next=host.querySelector(`[name="${focusName}"]`);if(next){next.focus();if(typeof cursor==='number'&&next.type==='search')next.setSelectionRange(cursor,cursor)}}
   }
   function more(host,state,kind,total){
-    const shown=Math.min(state[kind+'Limit'],total);host.append(el('p',`Showing ${shown} of ${total}. Totals and CSV include every matching record.`,'note'));
+    const shown=Math.min(state[kind+'Limit'],total);host.append(el('p',`Showing ${shown} of ${total}. Totals${kind==='visitors'?'':' and CSV'} include every matching record.`,'note'));
     if(shown<total)host.append(button('Show 50 more',()=>{state[kind+'Limit']+=PAGE;draw(state)},'more-'+kind));
   }
   function mount(host,{db,studios=[],currentStudio,downloads}) {
     if(!host)return;injectStyles();
     if(!db||typeof db.getReports!=='function'){host.replaceChildren(el('p','Reports are not available in this version of Counter. Refresh the page or ask Tyson for help.'));return}
     let state=states.get(db);
-    if(!state){const dates=preset('month');state={host,db,studios,downloads,draft:{...dates,studio:currentStudio||'all'},applied:null,requested:null,data:null,loading:false,generation:0,error:'',exportMessage:'',group:'day',channel:'all',section:'summary',notesSearch:'',noteType:'all',noteStatus:'all',summaryLimit:PAGE,salesLimit:PAGE,notesLimit:PAGE};states.set(db,state);fetchReport(state,{...state.draft})}
+    if(!state){const dates=preset('month');state={host,db,studios,downloads,draft:{...dates,studio:currentStudio||'all'},applied:null,requested:null,data:null,loading:false,generation:0,error:'',exportMessage:'',group:'day',channel:'all',section:'summary',notesSearch:'',noteType:'all',noteStatus:'all',summaryLimit:PAGE,salesLimit:PAGE,notesLimit:PAGE,visitorsLimit:PAGE,salesStatus:'all'};states.set(db,state);fetchReport(state,{...state.draft})}
     else{
       state.host=host;state.studios=studios;state.downloads=downloads;
       if(state.dirty && state.applied && !state.loading)fetchReport(state,{...state.applied});

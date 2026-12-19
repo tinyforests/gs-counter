@@ -111,6 +111,18 @@ function boot({response=empty(),getReports,now='2026-10-04T13:30:00Z'}={}){
     b.action('csv-sales').click();await tick();assert.match(b.downloads[0].data,/Example s1000/);assert.equal(b.downloads[0].data.split('\r\n').filter(Boolean).length,1002);
     b.action('section-notes').click();b.input('notesSearch','final note');assert.equal(b.host.querySelectorAll('[data-report-notes] article').length,1);assert.equal(b.total('notes'),'301');b.dom.window.close();checks++;
   }
+  // Drilldown cards preserve the applied scope and list exactly the contributing records.
+  {
+    const day='2026-12-18',data={sales:[sale('buyer',day,9),sale('void',day,99,{voided:true}),sale('online',day,3,{method:'square-online'})],visits:[visit('manual',day)],notes:[note('a',day,{kind:'request'}),note('b',day)]};
+    const b=boot({response:data,now:'2026-12-18T04:00:00Z'});await b.ready();
+    const click=key=>b.host.querySelector('[data-report-total="'+key+'"]').click();
+    const visible=key=>!b.host.querySelector('[data-report-section="'+key+'"]').hidden;
+    b.select('channel','studio');click('visitors');assert.ok(visible('visitors'));assert.equal(b.host.querySelectorAll('[data-report-visitors] article').length,2);
+    assert.match(b.host.querySelector('[data-report-visitors]').textContent,/Buyer visit/);assert.match(b.host.querySelector('[data-report-visitors]').textContent,/Manual visitor entry/);
+    click('sales');assert.ok(visible('sales'));assert.equal(b.host.querySelectorAll('[data-report-sales] article').length,1);assert.match(b.host.querySelector('[data-report-sales]').textContent,/Example buyer/);
+    click('amount');assert.ok(visible('sales'));assert.equal(b.host.querySelectorAll('[data-report-sales] article').length,1);
+    click('notes');b.select('noteType','request');assert.equal(b.host.querySelectorAll('[data-report-notes] article').length,1);click('notes');assert.ok(visible('notes'));assert.equal(b.host.querySelectorAll('[data-report-notes] article').length,2);assert.equal(b.calls.length,1);assert.equal(b.host.querySelector('[name="channel"]').value,'studio');b.dom.window.close();checks++;
+  }
   // A stale successful or failing response cannot replace the latest request; errors retain labelled old data.
   {
     const deferred=[];const b=boot({getReports:()=>new Promise((resolve,reject)=>deferred.push({resolve,reject}))});
