@@ -6,6 +6,7 @@ window.GS_CONFIG = {
   SUPABASE_URL: "https://etusezzqkjvbyackadag.supabase.co",
   SUPABASE_ANON_KEY: "sb_publishable_l39cEER1HlCOOZ_rBXS9HQ_EElvijk5",
 
+  HOME_ON_START: true,
   REQUIRE_SIGN_IN: true,
   PUBLIC_ACCESS_UNTIL: "2026-11-08T13:00:00Z", // 00:00 Monday Nov 9 (Melbourne); open through Sunday Nov 8.
 

@@ -325,6 +325,7 @@ label.field span,.stats span{font-family:var(--mono);font-size:11px;text-transfo
   <header class="top">
     <div class="brand">Gardener <em>&amp;</em> Son</div>
     <nav class="top-actions" id="nav">
+      <button class="chip" data-view="home">Home</button>
       <button class="chip" data-view="sale" aria-pressed="true">New sale</button>
       <button class="chip" data-view="log">Sales</button>
       <button class="chip" data-view="reports">Reports</button>
@@ -407,6 +408,7 @@ label.field span,.stats span{font-family:var(--mono);font-size:11px;text-transfo
   .hero-editor [role=status]{margin:12px 0 0;font-size:15px}
   .hero-editor [data-content-error]{border-left:3px solid var(--danger);padding-left:10px}
   @media(max-width:560px){.hero-editor .actions{position:sticky;bottom:0;padding-bottom:max(12px,env(safe-area-inset-bottom))}}
+  .briefing-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:16px;margin:20px 0}.briefing-card{padding:20px;border:1px solid var(--line);background:var(--panel);min-width:0}.briefing-card h2{margin:0 0 10px}.briefing-card h3{margin:12px 0 6px;font:500 16px var(--sans)}.briefing-stat{font:36px/1.1 var(--display);margin:7px 0}.briefing-progress{width:100%;height:12px;accent-color:var(--accent);margin:8px 0}.briefing-card .btn{margin-top:10px}.briefing-card .sale{padding:12px 0}.briefing-actions{display:flex;gap:10px;flex-wrap:wrap}.briefing-actions .btn{flex:1 1 200px}.briefing-card p{overflow-wrap:anywhere}.briefing-metrics{display:flex;gap:20px;flex-wrap:wrap}.briefing-metrics b{font:24px var(--display);display:block}
 </style>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
 <script src="config.js"></script>
@@ -415,6 +417,7 @@ label.field span,.stats span{font-family:var(--mono);font-size:11px;text-transfo
 <script src="plant-picker.js?v=c1855d898dc4"></script>
 <script src="product-photos.js?v=c41f1673bba4"></script>
 <script src="reports.js?v=b6e5ab9f5e90"></script>
+<script src="counter-home.js?v=c63d2076fc45"></script>
 <script>
 window.addEventListener("error", e => {
   const app = document.getElementById("app");
@@ -445,7 +448,8 @@ window.addEventListener("error", e => {
     db: null, dbReady: false, dbFailed: false, canWrite: true, uid: null,
     stewardEmail: "", stewardName: "",
     downloads: null,
-    view: "sale", step: 0,
+    view: window.GS_CONFIG?.HOME_ON_START === true ? "home" : "sale", step: 0,
+    homeReport:null, homeStudio:null, homeError:"", homeLoading:false, homeStore:[], homeStoreAt:null, homeStoreError:"", homeStoreLoading:false, homeNotesReady:false, homeNotesError:false, homePlantReady:{}, homeStockReady:false,
     studio: loadLocal("gs-studio"),
     items: [], sales: [], moves: [], customers: [], history: [], visits: [], notes: [],
     onlinePlantOrders: [], onlineCartOrders: [], onlineOrdersErrors: {},
@@ -641,7 +645,7 @@ window.addEventListener("error", e => {
     const id = button.dataset.done, done = button.dataset.next === "true";
     if (pendingNotes.has(id)) return;
     pendingNotes.add(id);
-    renderNoteLists();
+    if(S.view==="home")renderHome();else renderNoteLists();
     try {
       await S.db.setNoteDone(id, done);
       if (S.view === "note" && S.notes.some(n => n.id === id && n.done === done)) {
@@ -651,7 +655,7 @@ window.addEventListener("error", e => {
       toast("Couldn't confirm the change. Check the note and try again.");
     } finally {
       pendingNotes.delete(id);
-      renderNoteLists();
+      if(S.view==="home"){renderHome();scheduleHomeReport();}else renderNoteLists();
     }
   }
 
@@ -771,27 +775,28 @@ window.addEventListener("error", e => {
       S.usedNumbers = all.map(i => parseInt(i.sku,10)).filter(n => n > 0);
       S.items = all.filter(i => !i.archived)
         .sort((a,b) => (a.name||"").localeCompare(b.name||""));
-      S.dbReady = true; safeRender();
+      S.dbReady = true; S.homeStockReady=true; safeRender();
       if (S.view === 'sale' && S.step === 3) refreshPaymentThumbnails();
     }, err => { console.warn(err); });
     db.collection("visits").onSnapshot(snap => {
       window.GSReports?.invalidate?.(db);
-      S.visits = snap.docs.map(d => ({ id: d.id, ...d.data() })); safeRender();
+      S.visits = snap.docs.map(d => ({ id: d.id, ...d.data() })); safeRender(); scheduleHomeReport();
     }, err => { console.warn(err); });
     db.collection("notes").onSnapshot(snap => {
       window.GSReports?.invalidate?.(db);
-      S.notes = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+      S.notes = snap.docs.map(d => ({ id: d.id, ...d.data() })); S.homeNotesReady=true; S.homeNotesError=false;
+      if(S.view==="home"){safeRender();scheduleHomeReport();}
       renderNoteLists();
       const link = document.getElementById("goNote");
       if (link) {
         const open = openRequests().length;
         link.textContent = "Add a note" + (open ? " (" + open + ")" : "");
       }
-    }, err => { console.warn(err); });
+    }, err => { S.homeNotesError=true;if(S.view==="home")safeRender();console.warn(err); });
     for (const [table, key] of [['plant_online_orders', 'onlinePlantOrders'], ['plant_cart_orders', 'onlineCartOrders']]) {
       db.collection(table).onSnapshot(snap => {
         S[key] = snap.docs.map(d => ({ id: d.id, ...d.data() })).filter(o => o.status === 'paid');
-        S.onlineOrdersErrors[table] = false; safeRender();
+        S.onlineOrdersErrors[table] = false; S.homePlantReady[table]=true; safeRender();
       }, () => { S.onlineOrdersErrors[table] = true; safeRender(); });
     }
     db.collection("customers").onSnapshot(snap => {
@@ -809,7 +814,7 @@ window.addEventListener("error", e => {
     db.collection("sales").orderBy("createdAt","desc").limit(500).onSnapshot(snap => {
       window.GSReports?.invalidate?.(db);
       S.sales = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-      S.dbReady = true; safeRender();
+      S.dbReady = true; safeRender(); scheduleHomeReport();
     }, err => { console.warn(err); });
     try {
       await refreshCheckouts();
@@ -818,6 +823,7 @@ window.addEventListener("error", e => {
       else safeRender();
     } catch(e){console.warn("Pending checkouts could not be loaded",e);}
     if(S.view==="orders")refreshStoreOrders();
+    if(S.view==="home")refreshHome();
   }
 
   // live data never wipes what a steward is typing
@@ -854,6 +860,7 @@ window.addEventListener("error", e => {
       photoQueue = null; S.editItem = null;
     }
     S.view = b.dataset.view;
+    if (S.view === "home") { refreshHome(); return; }
     if (S.view === "orders") { refreshStoreOrders(); return; }
     if (S.view === "sale" && S.step === 4) { S.step = 0; S.draft = freshDraft(); }
     render();
@@ -861,7 +868,7 @@ window.addEventListener("error", e => {
 
   function renderChrome(){
     // tables want the width; the sale flow reads better without it
-    document.querySelector(".wrap").classList.toggle("wide", S.view === "stock" || S.view === "log" || S.view === "orders" || S.view === "reports");
+    document.querySelector(".wrap").classList.toggle("wide", S.view === "home" || S.view === "stock" || S.view === "log" || S.view === "orders" || S.view === "reports");
     [...$nav.children].forEach(b => b.setAttribute("aria-pressed", String(b.dataset.view === S.view)));
     if (S.studio) {
       const today = S.sales.filter(s => !s.voided && s.studio === S.studio && dayKey(s.createdAt) === dayKey(Date.now()));
@@ -888,6 +895,7 @@ window.addEventListener("error", e => {
       if (S.studio) saveLocal("gs-studio", S.studio);
     }
     if (!S.studio) return renderStudioPick();
+    if (S.view === "home") return renderHome();
     if (S.view === "log") return renderLog();
     if (S.view === "reports") return renderReports();
     if (S.view === "stock" || S.view === "settings") return renderStock();
@@ -895,6 +903,87 @@ window.addEventListener("error", e => {
     if (S.view === "note") return renderNote();
     if (S.view === "newsletter") return renderNewsletter();
     return renderSale();
+  }
+
+
+  /* ---------- home: studio briefing ---------- */
+  let homeVersion=0,homeTimer;
+  function scheduleHomeReport(){
+    if(S.view!=="home"||!S.db||!window.GSHome)return;
+    clearTimeout(homeTimer);homeTimer=setTimeout(()=>refreshHomeReport(),180);
+  }
+  async function refreshHomeReport(){
+    if(!S.db||!S.studio||!window.GSHome||typeof S.db.getReports!=="function")return;
+    const seq=++homeVersion,studio=S.studio,today=window.GSHome.day();
+    S.homeLoading=true;S.homeError="";if(S.view==="home")renderHome();
+    try{
+      const data=await S.db.getReports({from:window.GSHome.shift(today,-7),to:today,studio});
+      if(seq!==homeVersion||studio!==S.studio)return;
+      S.homeReport=window.GSHome.summary(data,studio,today);S.homeStudio=studio;
+    }catch(_){if(seq===homeVersion)S.homeError="Couldn't load a complete daily report. Refresh to try again.";}
+    finally{if(seq===homeVersion){S.homeLoading=false;if(S.view==="home")renderHome();}}
+  }
+  let homeOrdersVersion=0;
+  async function refreshHome(){
+    if(S.view==="home")render();
+    if(!S.db||!S.canWrite)return;
+    if(typeof S.db.pendingCheckouts==="function")refreshCheckouts().then(()=>{if(S.view==="home")renderHome()}).catch(()=>{});
+    clearTimeout(homeTimer);refreshHomeReport();
+    const seq=++homeOrdersVersion;S.homeStoreLoading=true;S.homeStoreError="";if(S.view==="home")renderHome();
+    try{const rows=await S.db.listStoreOrders("attention");if(seq===homeOrdersVersion){S.homeStore=rows;S.homeStoreAt=Date.now();}}
+    catch(_){if(seq===homeOrdersVersion)S.homeStoreError="Store orders couldn't be refreshed.";}
+    finally{if(seq===homeOrdersVersion){S.homeStoreLoading=false;if(S.view==="home")renderHome();}}
+    await Promise.all(["plant_online_orders","plant_cart_orders"].map(async table=>{
+      try{await S.db.collection(table).refresh()}catch(_){S.onlineOrdersErrors[table]=true;if(S.view==="home")renderHome();}
+    }));
+  }
+  function homeNav(dest){
+    if(dest==="plants"){S.view="stock";S.stockFilter="all";S.itemQuery="";S.editItem=null;S.stockMode=null;render();const el=document.getElementById("onlinePlantOrders");if(el){el.open=true;el.scrollIntoView?.({block:"start"})};return;}
+    if(dest==="orders"){S.view="orders";S.storeOrderFilter="attention";refreshStoreOrders();return;}
+    if(dest==="stock"){S.stockFilter="all";S.itemQuery="";S.stockMode=null;S.editItem=null;}
+    if(dest==="sale"&&S.step===4){S.step=0;S.draft=freshDraft();}
+    S.view=dest;render();
+  }
+  function renderHome(){
+    const h=window.GSHome;
+    if(!h){$app.innerHTML='<h1>Studio home</h1><p class="note">Refresh Counter to load the daily briefing.</p><button class="btn" id="homeNewSale">New sale</button>';document.getElementById("homeNewSale").onclick=()=>homeNav("sale");return;}
+    const today=h.day(),d=S.homeStudio===S.studio&&S.homeReport?.today===today?S.homeReport:null;
+    const date=new Intl.DateTimeFormat("en-AU",{weekday:"long",day:"numeric",month:"long",timeZone:"Australia/Melbourne"}).format(new Date());
+    const plantOrders=[...S.onlinePlantOrders,...S.onlineCartOrders].filter(o=>o.status==="paid"&&!["collected","dispatched"].includes(o.fulfilmentStatus)).sort((a,b)=>Date.parse(b.paidAt||0)-Date.parse(a.paidAt||0));
+    const plantsReady=["plant_online_orders","plant_cart_orders"].every(t=>S.homePlantReady[t])&&!Object.values(S.onlineOrdersErrors).some(Boolean);
+    
+    const storeOrders=S.homeStore.filter(o=>o.status!=="paid"||!["collected","dispatched"].includes(o.fulfilment_status));
+    const combinedNotes=new Map((d?.notes||[]).map(n=>[n.id,n]));for(const n of S.notes)combinedNotes.set(n.id,n);
+    const followups=h.followups([...combinedNotes.values()],S.studio,today);
+    const paidTarget=d?.target,goal=paidTarget!==null&&paidTarget!==undefined,percent=goal?Math.round(d.recorded/paidTarget*100):0;
+    const pending=(S.pendingCheckouts||[]).filter(c=>!c.payload?.studio||c.payload.studio===S.studio);
+    const low=S.homeStockReady?lowItems():[];
+    const loaded=S.db&&S.canWrite;
+    const plantLabel=o=>{const lines=Array.isArray(o.lineItems)?o.lineItems:[{scientific_name:o.scientificName,quantity:o.quantity}];return lines.map(l=>l.quantity+" × "+l.scientific_name).join(", ");};
+    $app.innerHTML=`<h1>Studio home.</h1><p class="lede">${esc(date)} · ${esc(studioName(S.studio))}</p>
+      <div class="briefing-actions"><button class="btn" data-home-nav="sale">New sale</button><button class="btn ghost" id="homeRefresh" ${loaded?"":"disabled"}>Refresh briefing</button></div>
+      <div class="briefing-grid">
+      <section class="briefing-card"><h2>Today's retail</h2>${S.homeLoading&&!d?'<p class="note">Loading the complete day…</p>':""}
+        ${S.homeError?'<p role="alert">'+esc(S.homeError)+'</p>':""}
+        ${d?`<div class="briefing-stat">${money(d.recorded/100)}</div><p class="note">Recorded in-studio sales (incl. GST). ${d.invoices?"Includes pay-later invoices. ":""}${S.homeError?"Last loaded figures.":""}</p>
+          ${goal?`<h3>Today's goal · ${money(paidTarget/100)}</h3><progress class="briefing-progress" max="100" value="${Math.min(100,Math.max(0,percent))}" aria-label="Daily goal progress"></progress><p>${percent>=100?"Goal reached. Lovely work.":money((paidTarget-d.recorded)/100)+" to goal · "+percent+"%"}</p><p class="note">10% above ${money(d.last/100)} recorded on the same weekday last week.</p>`:'<p class="note">No previous-week retail sales recorded for this weekday yet. No goal set.</p>'}
+          <div class="briefing-metrics"><div><b>${d.sales}</b>Sales</div><div><b>${d.visitors}</b>Visitors</div></div>`:'<p class="note">Sales and visitor totals will appear when the report is loaded.</p>'}
+        <button class="btn ghost" data-home-nav="reports">View reports</button></section>
+      <section class="briefing-card"><h2>Online orders</h2>
+        <h3>Shop · needs attention</h3>${(S.homeStoreLoading||(!S.homeStoreAt&&!S.homeStoreError&&loaded))?'<p class="note">Checking shop orders…</p>':S.homeStoreError?'<p role="alert">'+esc(S.homeStoreError)+'</p>':loaded?`<div class="briefing-stat">${storeOrders.length}</div>${storeOrders.slice(0,3).map(o=>`<p>${esc(o.customer?.name||"Store customer")} · ${esc(o.status==="paid"?fulfilmentLabel(o.fulfilment_status):"Check payment")}${o.fulfilment_hold?" · On hold":""}</p>`).join("")}`:'<p class="note">Sign in to check orders.</p>'}
+        <button class="btn ghost" data-home-nav="orders">Open shop orders</button><hr>
+        <h3>Plants of Place</h3>${plantsReady?`<div class="briefing-stat">${plantOrders.length}</div><p class="note">Recent paid preorders (latest 100 per order type).</p>${plantOrders.slice(0,3).map(o=>`<p>${esc(plantLabel(o))} · ${o.fulfilment==="post"?"Post":"Collection"}</p>`).join("")}`:'<p class="note">'+(Object.values(S.onlineOrdersErrors).some(Boolean)?"Could not load all plant preorders.":"Checking plant preorders…")+'</p>'}
+        <button class="btn ghost" data-home-nav="plants">Open plant preorders</button></section>
+      <section class="briefing-card" id="homeFollowups"><h2>To follow up</h2><p class="note">Open requests and unfinished notes from yesterday.</p>${S.homeNotesError?'<p role="alert">Notes may be incomplete. Refresh the briefing.</p>':!S.homeNotesReady?'<p class="note">Loading notes…</p>':followups.length?followups.map(noteRow).join(""):'<p>Nothing outstanding in the loaded notes.</p>'}
+        <button class="btn ghost" data-home-nav="note">Open notes &amp; requests</button></section>
+      <section class="briefing-card"><h2>Studio priorities</h2>${pending.length?`<p><strong>${pending.length}</strong> unfinished checkout${pending.length===1?"":"s"} to check.</p><button class="btn ghost" data-home-nav="sale">Review checkouts</button>`:""}
+        ${S.homeStockReady?`<p><strong>${low.length}</strong> tracked stock item${low.length===1?"":"s"} at or below the reorder threshold.</p>`:'<p class="note">Checking tracked stock…</p>'}
+        <button class="btn ghost" data-home-nav="stock">Review stock</button><button class="btn ghost" data-home-nav="newsletter">Newsletter signup</button></section>
+      </div>${dayStrip()}`;
+    document.getElementById("homeRefresh").onclick=refreshHome;
+    $app.querySelectorAll("[data-home-nav]").forEach(b=>b.onclick=()=>homeNav(b.dataset.homeNav));
+    document.getElementById("homeFollowups").onclick=changeNoteStatus;
+    wireDayStrip();
   }
 
   function renderReports(){
