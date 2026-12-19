@@ -38,8 +38,20 @@ choices. Use **Add a new plant** for plant sales and Plants of Place listings.
 ## Object and tool photos
 
 Select **Main**, **Photo 2** or **Photo 3**. Tap **Take photo**, **Add image**
-or **Change image**. The preview keeps your photograph’s framing, lighting
-and background. Counter resizes large photos for the web and removes metadata.
+or **Change image**.
+
+For the **Main** photo of an Object, photograph one whole piece against
+a plain surface. Leave space on all sides. Counter prepares a preview on
+clay with light from the upper left and a shadow to the right. The first
+preview may take longer while the device downloads the photo tools.
+
+Check the edges, especially fine details. Tap **Refine edges** to adjust
+them or **Use original** to keep the photograph as taken. **Use clay
+background** switches back to the shadow preview. If Counter cannot find a
+clear outline, it offers the original photo. You can also retake it.
+
+Photos 2 and 3 of Objects and every Tool photo keep their original framing,
+lighting and background. Counter resizes large photos for the web and removes metadata.
 Only **Publish photo** or **Replace photo** makes the selected preview public.
 Keep the original file on your device. To change a previously processed image,
 choose your original again and check the preview before replacing it.

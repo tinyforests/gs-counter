@@ -1,5 +1,5 @@
 // Match the book tile's 4:5 proportions, preserving the original object pixels.
-const grounds = { objects:'#e6ceb9', tools:'#3d4535' };
+const grounds = { objects:'#e6ceb9' };
 const size = 320;
 
 function canvas(width, height, read = false) {
@@ -86,8 +86,7 @@ export function silhouette(mask, tool = false) {
 
 export async function getMask(source, category, signal) {
   if (!Object.hasOwn(grounds, category)) return null;
-  const tool = category === 'tools';
-  const shape = silhouette(await segment(source, signal, tool), tool);
+  const shape = silhouette(await segment(source, signal, false));
   if (!shape || signal?.aborted) return null;
   const {alpha, floor} = shape;
   const small = canvas(size, size), image = small.createImageData(size, size);
@@ -98,10 +97,106 @@ export async function getMask(source, category, signal) {
   cut.drawImage(small.canvas, 0, 0, width, height);
   const pixels = cut.getImageData(0, 0, width, height);
   for (let i = 3; i < pixels.data.length; i += 4) {
-    pixels.data[i] = (pixels.data[i] - floor) * (tool ? 5 : 4.25);
+    pixels.data[i] = (pixels.data[i] - floor) * 4.25;
   }
   cut.putImageData(pixels, 0, 0);
   return cut.canvas;
+}
+
+// The principal light comes from the upper left. Estimate the roll-off at
+// edges from coverage at two scales. Use a small map and interpolate it so
+// lighting stays smooth without a full-size depth map on the steward's phone.
+function lightMap(cut, box) {
+  const side = 128, stride = side + 1;
+  const {left, top, w, h} = box;
+  const small = canvas(side, side, true);
+  small.drawImage(cut.canvas, left, top, w, h, 0, 0, side, side);
+  const px = small.getImageData(0, 0, side, side).data;
+  const map = new Float32Array(stride * stride);
+  const coverage = (x,y) => x<0 || x>=side || y<0 || y>=side ? 0 : px[4*(y*side+x)+3]/255;
+  for (let y=0; y<=side; y++) for (let x=0; x<=side; x++) {
+    const t = Math.max(0, Math.min(1, (x + .46*y)/side - .18));
+    let gain = .73 - 1.13*t*t*(3 - 2*t);
+    for (const d of [2, 5, 10, 17]) {
+      gain += .043*(coverage(x+d,y)-coverage(x-d,y) +
+        coverage(x,y+d)-coverage(x,y-d) +
+        coverage(x+d,y+d)-coverage(x-d,y-d));
+    }
+    map[y*stride+x] = gain;
+  }
+  return (x,y) => {
+    const u=x*side/w, v=y*side/h;
+    const row=Math.floor(v)*stride+Math.floor(u), a=u%1, b=v%1;
+    return (1-b)*((1-a)*map[row]+a*map[row+1]) +
+      b*((1-a)*map[row+stride]+a*map[row+stride+1]);
+  };
+}
+
+// Lift midtones towards the key light while protecting white paint and
+// metal reflections. Never apply these adjustments to the category ground.
+function lightSubject(cut, box) {
+  const {left, top, w, h} = box;
+  const light = lightMap(cut, box);
+  const image = cut.getImageData(left,top,w,h), p = image.data;
+  for (let y=0; y<h; y++) for (let x=0; x<w; x++) {
+    const i=4*(y*w+x);
+    if (!p[i+3]) continue;
+    const luma=(.21*p[i]+.72*p[i+1]+.07*p[i+2])/255;
+    const peak=Math.max(p[i],p[i+1],p[i+2])/255;
+    const gain=light(x,y);
+    const exposure=gain > 0 ? gain*(1-peak*peak)/(1+1.6*peak*peak) : gain*(.65+.35*luma);
+    const contrast=.27*(luma-.39)*(1-peak);
+    const lift=1+exposure+contrast;
+    p[i] *= lift + .084*Math.abs(exposure);
+    p[i+1] *= lift;
+    p[i+2] *= lift - .132*Math.abs(exposure);
+  }
+  cut.putImageData(image,left,top);
+}
+
+// Work out a single frame for the item and its shadow, allowing more room
+// for upright objects.
+export function placement(w,h) {
+  const shift = Math.min(h * .37, w * .64);
+  const stretch = .91;
+  const scale = Math.min(1170/h, 1080/Math.max(w, w*stretch+shift));
+  const width=w*scale, height=h*scale, offset=shift*scale;
+  const extra=Math.max(0,offset-(1-stretch)*width);
+  return {x:(1200-width-extra)/2, y:(1500-height)/2, width, height, offset, stretch};
+}
+
+// Project the silhouette onto the sweep behind the piece and then back
+// across the ground to meet the base. Preserve gaps within the silhouette.
+// Use a shared alpha layer so the two parts never double the shadow density.
+function castShadow(out, mask, box, pos) {
+  const {left,top,w,h}=box;
+  const {x,y,width,height,offset,stretch}=pos;
+  const shadow=canvas(600,750);
+  shadow.scale(.5,.5);
+  shadow.translate(x,y);
+  const bend = .82, wallEnd = .885;
+  shadow.drawImage(mask,left,top,w,h*bend,offset,.23*height,stretch*width,(wallEnd-.23)*height);
+  // At the base every contact point needs to meet its own shadow,
+  // including widely spaced feet. Interpolate both sides of the sweep.
+  const floor=(1-wallEnd)*height;
+  const rows=Math.ceil(floor/2);
+  for (let row=0; row<rows; row++) {
+    const t=row/rows;
+    const reach=(1-t)*(1-t*t);
+    const from=top+h*(bend+(1-bend)*t);
+    shadow.drawImage(mask,left,from,w,h*(1-bend)/rows,
+      offset*reach,wallEnd*height+floor*t-.5,
+      width*(1-(1-stretch)*reach),floor/rows+.5);
+  }
+  // Offset the source outside the output canvas so only the coloured
+  // shadow falls on the page. This also works on phones without ctx.filter.
+  out.save();
+  out.shadowOffsetX=1800;
+  out.shadowColor='rgba(49,17,0,.72)';
+  out.shadowBlur=12;
+  out.drawImage(shadow.canvas,-1800,0,1200,1500);
+  out.restore();
+  shadow.canvas.width=0;
 }
 
 // Use the same framing for automatic masks and the steward's corrections.
@@ -122,13 +217,16 @@ export function render(source, category, mask) {
   if (area < width*height*.005) return null;
   cut.globalCompositeOperation = 'source-in';
   cut.drawImage(source, 0, 0);
-  const scale = Math.min(1080 / (right+1-left), 1200 / (bottom+1-top));
-  const w = width * scale, h = height * scale;
+  const box = {left,top,w:right+1-left,h:bottom+1-top};
+  lightSubject(cut, box);
+  const pos = placement(box.w,box.h);
   const out = canvas(1200, 1500);
   out.fillStyle = grounds[category]; out.fillRect(0, 0, 1200, 1500);
   out.imageSmoothingQuality = 'high';
-  out.shadowColor = 'rgba(32, 29, 20, .20)';
-  out.shadowBlur = 20; out.shadowOffsetX = 4; out.shadowOffsetY = 12;
-  out.drawImage(cut.canvas, 600 - (left + right + 1) * scale / 2, 750 - (top + bottom + 1) * scale / 2, w, h);
+  castShadow(out, mask, box, pos);
+  out.shadowColor='rgba(25,18,8,.31)';
+  out.shadowBlur=10; out.shadowOffsetX=3; out.shadowOffsetY=6;
+  out.drawImage(cut.canvas, left, top, box.w, box.h, pos.x, pos.y, pos.width, pos.height);
+  cut.canvas.width=0;
   return out.canvas;
 }
