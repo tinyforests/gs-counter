@@ -22,18 +22,28 @@ Items without a photo remain available by name and tag.
 
 ## Adding items to the shop
 
-In **Stock**, choose **Add a new item** and enter a name and the price before
-GST. Entering $80 shows $88 including GST. Check that total before you save.
-Show both prices on the tag, with the full price at least as prominent as the
-price before GST. Leave **Counter only** selected for a studio-only item.
-Choose **Objects**, **Books** or **Tools** and tap **Publish item** to list it
-on the shop with both prices.
+In **Stock**, choose **Add a new item**, enter a name and choose the shop
+category before typing the price.
+
+- For **Books**, enter the final price including GST. A $30 book stays $30.
+- For **Objects**, **Tools** and general **Counter only** items, enter the
+  price before GST. Entering $80 shows $88 including GST.
+
+Check the full amount before saving and show it clearly on the studio tag.
+If you include a price before GST, make the full price at least as prominent.
+Leave **Counter only** selected for a studio-only item. For a shop listing,
+tap **Publish item**.
 Objects are for Auburn collection. Books and tools can also be posted.
 Uncounted items are enquiry-only until a count is recorded. After publishing,
 use the new item's editor to add a photo and record the actual stock.
 
 During **New sale**, select **Save it to the item list too** to enable the shop
-choices. Use **Add a new plant** for plant sales and Plants of Place listings.
+choices. For a book sold without saving a listing, tick **One-off book** and
+enter the final price including GST.
+
+Use **Add a new plant** for plant sales and Plants of Place listings. Select
+the pot size and check the final price. The defaults of $4 for tubestock
+and $20 for a 14 cm pot already include GST.
 
 ## Object and tool photos
 

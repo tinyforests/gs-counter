@@ -28,6 +28,12 @@ async function apply(db) {
 (async () => {
   const { buildSeedSql, variantId } = await import('../scripts/build-fmeg-plant-seed.mjs');
   assert.equal(sql, buildSeedSql(catalogue), 'Committed SQL exactly matches deterministic builder');
+  assert.equal(catalogue.pricesIncludeGst, true);
+  assert.deepEqual(catalogue.formats.map(f => [f.id, f.price, f.priceExGst]), [
+    ['tubestock', 4, 3.64], ['14cm', 20, 18.18],
+  ]);
+  assert.equal(catalogue.formats[0].postage, 13.95, 'Plant price changes leave flat postage unchanged');
+  assert.equal(catalogue.formats[0].postageExGst, 12.68);
   assert.equal(new Set(catalogue.plants.flatMap(p => catalogue.formats.map(f => variantId(p.scientificName, f.id)))).size, 680);
 
   const db = await database();
@@ -44,7 +50,8 @@ async function apply(db) {
     assert.equal(plants.length, 680);
     assert.equal(new Set(plants.map(p => p.scientific_name)).size, 340);
     assert.ok(plants.every(p => Object.keys(p.stock).length === 0 && !p.archived));
-    assert.ok(plants.every(p => Number(p.price) === (p.plant_size === 'tubestock' ? 4.4 : 22)));
+    assert.equal(plants.filter(p => p.plant_size === 'tubestock' && Number(p.price) === 4).length, 340);
+    assert.equal(plants.filter(p => p.plant_size === '14cm' && Number(p.price) === 20).length, 340);
     assert.equal(Math.min(...plants.map(p => Number(p.sku))), 3);
     assert.equal(Math.max(...plants.map(p => Number(p.sku))), 682);
     assert.equal(new Set(plants.map(p => p.sku)).size, 680);

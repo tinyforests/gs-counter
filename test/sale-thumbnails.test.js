@@ -15,7 +15,7 @@ const tube=origin+'/storage/v1/object/public/plant-species-photos/'+uid(7)+'/'+u
 const cover='https://shop.gardenerandson.com/assets/book.jpg';
 const item=(n,name,price,plantSize)=>({id:uid(n),name,sku:String(5119+n),stock:{hawthorn:5},price,
   ...(plantSize?{scientificName:species,plantSize}:{})});
-const items=[item(1,'Garden book',22),item(2,species+' · 14 cm',19.5,'14cm'),item(3,species+' · Tube',12,'tubestock'),
+const items=[{...item(1,'Garden book',22),shopCategory:'books'},item(2,species+' · 14 cm',19.5,'14cm'),item(3,species+' · Tube',12,'tubestock'),
   item(4,'No cover',8),item(5,'Unlisted',15),item(6,'Unsafe cover',10)];
 const card=n=>'.item[data-id="'+uid(n)+'"]';
 
@@ -114,7 +114,7 @@ async function fixture({resume=false,offline=false,denyOnce=false}={}){
       broken.querySelector('img').dispatchEvent(new w.Event('error'));assert(broken.hidden);
       assert.deepEqual(qa('.basket img').map(img=>img.src),[plant,cover]);
       assert.equal(q('.total .num').textContent,'$61');
-      assert.match(q(card(1)+' .price').textContent,/\$20\s+ex GST/);
+      assert.match(q(card(1)+' .price').textContent,/\$22\s+incl GST/);
       // $19.50 + $19.50 + $22. GST on the total is $5.55, one cent
       // more than summing the rounded GST on each unit.
       assert.match(q('.basket').textContent,/Subtotal ex GST\s*\$55\.45/);

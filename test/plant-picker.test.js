@@ -64,7 +64,7 @@ const sbClient={from, rpc:require("./atomic-rpc-stub")(T,listeners),
 const html=fs.readFileSync(path+'index.html','utf8')
   .replace(/<script src="https:\/\/cdn[^"]*"><\/script>/,'')
   .replace('<script src="config.js"></script>','')
-  .replace('<script src="plant-species.js"></script>',()=>'<script>'+fs.readFileSync(path+'plant-species.js','utf8')+'</script>')
+  .replace(/<script src="plant-species\.js(?:\?[^"\s]*)?"><\/script>/,()=>'<script>'+fs.readFileSync(path+'plant-species.js','utf8')+'</script>')
   .replace(/<script src="plant-picker\.js(?:\?[^"\s]*)?"><\/script>/,()=>'<script>'+fs.readFileSync(path+'plant-picker.js','utf8')+'</script>')
   .replace(/<script src="backend\.js(?:\?[^"\s]*)?"><\/script>/,'<script>'+fs.readFileSync(path+'backend.js','utf8')+'</script>');
 const dom=new JSDOM(html,{runScripts:'dangerously',pretendToBeVisual:true,url:'https://counter.gardenerandson.com/',beforeParse(w){
@@ -136,14 +136,14 @@ function selectSize(prefix,size) { const el=d.getElementById(prefix+'Size');el.v
   assert.equal(new Set(W.GS_PLANT_SPECIES.plants.map(p=>p.scientificName)).size,340);
   assert.equal(W.GS_PLANT_SPECIES.pricesIncludeGst,true);
   assert.equal(W.GS_PLANT_SPECIES.formats[0].postage,13.95);
-  assert.match(q('#nSize').textContent,/\$4(?:\.00)?\s+ex GST/);
-  assert.match(q('#nPlantPicker').textContent,/\$20(?:\.00)?\s+ex GST/);
+  assert.match(q('#nSize').textContent,/\$4(?:\.00)?\s+incl GST/);
+  assert.match(q('#nPlantPicker').textContent,/\$20(?:\.00)?\s+incl GST/);
   const scientificName='Arthropodium strictum';
   selectPlant('n',scientificName);
   d.getElementById('nAdd').click(); await wait(20);
   assert.equal(T.items.length,0,'Selecting a species never creates a free item');
   selectSize('n','14cm'); assert.equal(Number(q('#nPrice').value),20);
-  assert.match(q('#nPricePreview').textContent,/\$22\b/);
+  assert.match(q('#nPricePreview').textContent,/\$20\b.*\$1\.82 GST/);
   if (process.env.COUNTER_PREVIEW) {
     d.querySelectorAll('input').forEach(input => input.setAttribute('value', input.value));
     d.querySelectorAll('option').forEach(option => option.toggleAttribute('selected', option.selected));
@@ -159,34 +159,34 @@ function selectSize(prefix,size) { const el=d.getElementById(prefix+'Size');el.v
   assert.equal(T.items.length,1);
   const item=T.items[0];
   assert.equal(item.scientific_name,scientificName); assert.equal(item.plant_size,'14cm');
-  assert.equal(item.price,22); assert.equal(item.stock,undefined,'No stock is invented');
+  assert.equal(item.price,20); assert.equal(item.stock,undefined,'No stock is invented');
   selectPlant('n',scientificName); selectSize('n','14cm'); d.getElementById('nPrice').value='99';
   d.getElementById('nAdd').click(); await wait(60);
-  assert.equal(T.items.length,1); assert.equal(item.price,22,'Duplicate keeps existing price');
+  assert.equal(T.items.length,1); assert.equal(item.price,20,'Duplicate keeps existing price');
   const editor=d.querySelector('.item-edit'); assert.ok(editor);
   assert.equal(Number(editor.querySelector('[data-f="price"]').value),20);
   editor.querySelector('[data-f="price"]').value='0'; editor.querySelector('[data-save]').click(); await wait(20);
-  assert.equal(item.price,22,'Mapped plants cannot be repriced free in editor');
+  assert.equal(item.price,20,'Mapped plants cannot be repriced free in editor');
   editor.querySelector('[data-f="price"]').value='19.5'; editor.querySelector('[data-save]').click(); await wait(60);
-  assert.equal(item.price,21.45,'A $19.50 ex GST plant price saves as $21.45');
+  assert.equal(item.price,19.50,'A $19.50 plant price saves as $19.50 including GST');
   d.querySelector('[data-view="sale"]').click(); await wait(30);
   const name=d.getElementById('name');name.value='Kim';name.dispatchEvent(new W.Event('input'));await wait(20);
   d.querySelector('#suggest button').click();await wait(30);
-  assert.match(q('.item .price').textContent,/\$19\.50\s+ex GST/);
+  assert.match(q('.item .price').textContent,/\$19\.50\s+incl GST/);
   selectPlant('c',scientificName);selectSize('c','14cm');d.getElementById('cPrice').value='99';
   d.getElementById('cAdd').click();await wait(30);
   assert.equal(T.items.length,1);assert.match(d.querySelector('.basket').textContent,/\$19\.50/,'Sale preserves the custom saved price');
   const qualified='Arthropodium strictum s.l.';
   selectPlant('c',qualified);selectSize('c','tubestock');assert.equal(Number(q('#cPrice').value),4);
-  assert.match(q('#cPricePreview').textContent,/\$4\.40/);
+  assert.match(q('#cPricePreview').textContent,/\$4\b.*\$0\.36 GST/);
   d.getElementById('cAdd').click();await wait(80);
   assert.equal(T.items.length,2);assert.equal(T.items[1].scientific_name,qualified);
-  assert.match(q('.basket').textContent,/Subtotal ex GST\s*\$23\.50/);
-  assert.match(q('.basket').textContent,/GST \(10%\)\s*\$2\.35/);
-  assert.match(q('.basket').textContent,/Total incl GST\s*\$25\.85/);
+  assert.match(q('.basket').textContent,/Subtotal ex GST\s*\$21\.36/);
+  assert.match(q('.basket').textContent,/GST \(10%\)\s*\$2\.14/);
+  assert.match(q('.basket').textContent,/Total incl GST\s*\$23\.50/);
   d.getElementById('next').click();await wait(20);d.querySelector('[data-m="cash"]').click();await wait(20);d.getElementById('finish').click();await wait(80);
-  assert.equal(T.sales.length,1);assert.equal(T.sales[0].total,25.85,'Sale sums saved GST-inclusive prices without adding GST again');
-  assert.deepEqual(T.sales[0].lines.map(l=>[l.scientificName,l.plantSize,l.price]),[[scientificName,'14cm',21.45],[qualified,'tubestock',4.4]]);
+  assert.equal(T.sales.length,1);assert.equal(T.sales[0].total,23.50,'Sale sums saved GST-inclusive prices without adding GST again');
+  assert.deepEqual(T.sales[0].lines.map(l=>[l.scientificName,l.plantSize,l.price]),[[scientificName,'14cm',19.50],[qualified,'tubestock',4]]);
   assert.equal(T.items[0].stock,undefined,'Untracked stock remains untracked');assert.equal(T.items[1].stock,undefined);
   // Opening the separate plant form never promotes an existing item draft.
   d.querySelector('[data-view="stock"]').click();
@@ -221,7 +221,7 @@ function selectSize(prefix,size) { const el=d.getElementById(prefix+'Size');el.v
   }
   q('#nPrice').value='23.65';
   q('#nPrice').dispatchEvent(new W.Event('input'));
-  assert.match(q('#nPricePreview').textContent,/\$26\.02/);
+  assert.match(q('#nPricePreview').textContent,/\$23\.65 incl GST/);
   listeners.forEach(fn=>fn('items'));await wait(10);
   assert.equal(q('#nBotanical'),entry,'Realtime changes preserve the plant draft');
   q('#nAdd').click();q('#nAdd').click();
@@ -229,7 +229,7 @@ function selectSize(prefix,size) { const el=d.getElementById(prefix+'Size');el.v
   await wait(40);
   assert.equal(T.items.length,3);
   assert.equal(T.items[2].scientific_name,fresh);assert.equal(T.items[2].name,fresh+' · 14 cm pot');
-  assert.equal(T.items[2].price,26.02,'A half-cent of GST rounds up');assert.equal(T.items[2].stock,undefined);
+  assert.equal(T.items[2].price,23.65,'No added GST on custom plant price');assert.equal(T.items[2].stock,undefined);
   assert.ok(q('[data-f="plantSize"]').readOnly);
   assert.equal(new URL(q('.item-edit a').href).searchParams.get('plant'),fresh);
   q('#nNewPlant').click();q('#nBotanical').value=fresh.toUpperCase();
@@ -262,7 +262,7 @@ function selectSize(prefix,size) { const el=d.getElementById(prefix+'Size');el.v
   assert.equal(q('#cBotanical').value,'Acacia × Test');
   q('#cAdd').click();await wait(40);
   assert.equal(T.items.length,6);assert.equal(T.items[5].scientific_name,'Acacia × Test');
-  assert.equal(T.items[5].plant_size,'tubestock');assert.equal(T.items[5].price,4.4);
+  assert.equal(T.items[5].plant_size,'tubestock');assert.equal(T.items[5].price,4);
   q('#cNewPlant').click();q('#cBotanical').value='Hakea example';selectSize('c','14cm');
   q('#cKeep').click();assert.match(q('#cPlantPicker').textContent,/only in the sale/);
   q('#cAdd').click();await wait(20);assert.equal(T.items.length,6);
@@ -270,8 +270,8 @@ function selectSize(prefix,size) { const el=d.getElementById(prefix+'Size');el.v
   assert.equal(T.sales[1].lines[0].scientificName,'Acacia × Test');
   assert.equal(T.sales[1].lines[1].scientificName,undefined);
   assert.equal(T.sales[1].lines[1].itemId,null);
-  assert.equal(T.sales[1].lines[1].price,22,'A sale-only 14 cm plant also includes GST exactly once');
-  assert.equal(T.sales[1].total,26.40);
+  assert.equal(T.sales[1].lines[1].price,20,'A sale-only 14 cm plant also includes GST exactly once');
+  assert.equal(T.sales[1].total,24);
 
   // Exercise the real category picker and backend adapter up to the mock RPC.
   const originalRpc=sbClient.rpc, publications=[];
@@ -295,6 +295,17 @@ function selectSize(prefix,size) { const el=d.getElementById(prefix+'Size');el.v
   assert.equal(publications[0].p_price,88,'The published price matches the preview and includes GST once');
   assert.match(q('.item-row .c-price').textContent,/\$80\s+ex GST/);
   assert.equal(Number(q('.item-edit [data-f="price"]').value),80);
+  q('#nNewItem').click();
+  q('#nName').value='Book';
+  q('#nPrice').value='50';
+  for(const [category, gross] of [['books',50],['tools',55],['books',50]]) {
+    q('#nCategory').value=category;
+    q('#nCategory').dispatchEvent(new W.Event('change'));
+    assert.ok(q('#nPricePreview').textContent.startsWith('$'+gross+' incl GST'));
+  }
+  q('#nAdd').click();await wait(80);
+  assert.equal(publications[1].p_category,'books');
+  assert.equal(publications[1].p_price,50);
   console.log('PASS: new species, canonical cultivars and sizes, real-time draft retention, duplicate races, enquiry wording, editable prices, plain items and sale-only lines.');
   console.log('PASS: 340 species, GST-inclusive format prices and online totals, exact taxonomy/size mapping, positive price required, duplicate reuse, custom-price preservation, no invented stock, sale snapshots.');
 } catch(e) { console.error(e);process.exitCode=1; } finally { dom.window.close(); } })();

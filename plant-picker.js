@@ -21,13 +21,13 @@
       !/(?:\d[\s().+-]*){8}/u.test(value) && !/(?:^|\s)(?:14\s*cm(?:\s+pot)?|tubestock)$/i.test(value.trim());
   }
   const label = p => p.scientificName + (p.commonNames.length ? ' — ' + p.commonNames[0] : '');
-  function mount(host, prefix, getItems, tagPrice) {
+  function mount(host, prefix, getItems) {
     if (!host || !formats.length) return;
     const byId = suffix => document.getElementById(prefix + suffix);
     const adder = host.closest('details.custom');
     const heading = adder.querySelector('summary');
     const name = byId('Name'), price = byId('Price'), keep = byId('Keep');
-    const priceLabel = f => '$' + tagPrice(f.price).toFixed(2) + ' ex GST';
+    const priceLabel = f => '$' + f.price.toFixed(2) + ' incl GST';
     function setPrice(value) {
       price.value = value;
       price.dispatchEvent(new Event('input', {bubbles:true}));
@@ -71,15 +71,17 @@
       submit.textContent = keep && !keep.checked ? 'Add to sale' : 'Save plant';
     }
     function shopListing(reset = false) {
-      if (!category) return;
+      if (!category) { adder.dispatchEvent(new Event('listingchange')); return; }
       const plant = !fields.hidden;
       listing.hidden = plant;
       category.disabled = plant || !!(keep && (!keep.checked || keep.disabled));
       if (reset || category.disabled) category.value = '';
+      adder.dispatchEvent(new Event('listingchange'));
       adder.toggleAttribute('data-shop-entry', !!category.value);
       if (plant) return;
       if (category.value) {
-        publication.textContent = 'Goes live immediately for enquiries until stock is counted. ' +
+        publication.textContent = (category.value === 'books' ? 'Enter the final book price including GST. ' : '') +
+          'Goes live immediately for enquiries until stock is counted. ' +
           (category.value === 'objects' ? 'Auburn collection only.' : 'Auburn collection or postage within Australia.');
         submit.textContent = keep ? 'Publish & add to sale' : 'Publish item';
       } else {
@@ -125,7 +127,7 @@
     formats.forEach(f => size.append(new Option(f.label + ' · ' + priceLabel(f), f.id)));
     size.onchange = () => {
       const format = formats.find(f => f.id === size.value);
-      setPrice(format ? tagPrice(format.price) : '');
+      setPrice(format ? format.price : '');
     };
     const details = document.createElement('details');
     details.className = 'plant-picker';
@@ -192,7 +194,7 @@
     const scientificName = match?.scientificName || rawName;
     const plantSize = document.getElementById(prefix + 'Size').value;
     const format = formats.find(f => f.id === plantSize);
-    const price = retailFromTag(document.getElementById(prefix + 'Price').value);
+    const price = retailFromTag(document.getElementById(prefix + 'Price').value, undefined, true);
     if (!format || !price) return {error:'Choose a plant size and enter a positive price with up to two decimal places.'};
     const existing = items.find(i => !i.archived && normalise(i.scientificName) === normalise(scientificName)
       && normalise(i.plantSize) === normalise(plantSize));

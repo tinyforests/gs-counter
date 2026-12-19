@@ -412,9 +412,9 @@ label.field span,.stats span{font-family:var(--mono);font-size:11px;text-transfo
 </style>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
 <script src="config.js"></script>
-<script src="backend.js?v=915652eff8f9"></script>
-<script src="plant-species.js"></script>
-<script src="plant-picker.js?v=c1855d898dc4"></script>
+<script src="backend.js?v=5f97eb25b234"></script>
+<script src="plant-species.js?v=4808245fcc85"></script>
+<script src="plant-picker.js?v=bf5252e1931c"></script>
 <script src="product-photos.js?v=c41f1673bba4"></script>
 <script src="reports.js?v=b6e5ab9f5e90"></script>
 <script>
@@ -505,28 +505,38 @@ window.addEventListener("error", e => {
     return {net:(cents - gst) / 100, gst:gst / 100};
   }
   const tagPrice = amount => splitPrice(amount).net;
-  function retailFromTag(value, original){
+  function retailFromTag(value, original, inclusive=false){
     const text = value.trim().replace(/^\$\s*/, "");
     if (!/^(?:\d{1,8}(?:\.\d{1,2})?|\.\d{1,2})$/.test(text)) return NaN;
+    if (inclusive) return Number(text);
     // Not every retail cent can be reconstructed from a rounded tag price.
     if (original != null && Number(text) === tagPrice(original)) return Number(original);
     const cents = Math.round(Number(text) * 100);
     const gross = cents + Math.round(cents / 10);
     return gross < 10000000000 ? gross / 100 : NaN;
   }
-  function wirePricePreview(field, output, original){
+  function wirePricePreview(field, output, original, inclusive=()=>false){
     if (!field || !output) return;
     const update = () => {
-      const gross = retailFromTag(field.value, original);
+      const gross = retailFromTag(field.value, original, inclusive());
       output.textContent = Number.isFinite(gross)
         ? money(gross) + " incl GST · " + money(splitPrice(gross).gst) + " GST"
         : field.value.trim() ? "Enter a price with up to two decimal places." : "";
     };
     field.addEventListener("input", update);
     update();
+    return update;
   }
-  function unitTag(price){
-    return money(tagPrice(price)) + " <small>ex GST</small>";
+  const finalPriceItem = item => !!item?.scientificName || item?.shopCategory==="books";
+  function unitTag(item){
+    if (finalPriceItem(item)) return money(item.price) + " <small>incl GST</small>";
+    return money(tagPrice(item.price)) + " <small>ex GST</small>" +
+      (item.shopCategory==="unknown" ? `<small class="unit-note">${money(item.price)} incl GST</small>` : "");
+  }
+  function unitForSale(line){
+    const item=S.items.find(i=>i.id===line.itemId);
+    return line.finalPrice || finalPriceItem(item) || !item || item.shopCategory==="unknown"
+      ? money(line.price)+" incl GST each" : money(tagPrice(line.price))+" ex GST each";
   }
   function checkoutTotals(amount){
     const {net,gst} = splitPrice(amount);
@@ -548,7 +558,11 @@ window.addEventListener("error", e => {
     const n = (used.length ? Math.max(...used) : 0) + 1;
     return String(n).padStart(3, "0");
   }
-  const bySku = code => { const c = cleanSku(code); return c ? S.items.find(i => parseInt(i.sku,10) === parseInt(c,10)) : null; };
+  const bySku = code => {
+    const tag=String(code).trim().toUpperCase();
+    if (!/^\d+$/.test(tag)) return S.items.find(i=>i.sku && String(i.sku).toUpperCase()===tag);
+    return S.items.find(i=>parseInt(i.sku,10)===Number(tag));
+  };
 
   // "michele@gardenerandson.com" -> "Michele". Falls back to the address when
   // it is not one of ours, so an unexpected sender is visible rather than hidden.
@@ -1357,9 +1371,10 @@ window.addEventListener("error", e => {
       <label class="field" id="${prefix}PlantFields" hidden><span>Pot size / plant format</span><select class="small" id="${prefix}Size"></select></label>
       <div class="custom-grid">
         <label class="field" style="margin:0"><span>Item name</span><input class="small" id="${prefix}Name" placeholder="e.g. Planter"></label>
-        <label class="field" style="margin:0"><span>$ ex GST</span><input class="small" id="${prefix}Price" aria-label="Price excluding GST" aria-describedby="${prefix}PricePreview" inputmode="decimal" autocomplete="off" placeholder="0.00"></label>
+        <label class="field" style="margin:0"><span id="${prefix}PriceLabel">$ ex GST</span><input class="small" id="${prefix}Price" aria-label="Price excluding GST" aria-describedby="${prefix}PricePreview" inputmode="decimal" autocomplete="off" placeholder="0.00"></label>
       </div>
       <output class="price-preview" id="${prefix}PricePreview" for="${prefix}Price" aria-live="polite"></output>
+      ${sale ? '<label class="row note" id="cBookOption" style="gap:8px"><input type="checkbox" id="cBook" autocomplete="off"> One-off book · price includes GST</label>' : ""}
       ${sale ? `<label class="row note" style="gap:8px"><input type="checkbox" id="cKeep" ${S.canWrite?"":"disabled"}> Save it to the item list too</label>` : ""}
       <div class="entry-footer">
         ${S.canWrite ? `<div id="${prefix}Listing" hidden>
@@ -1375,14 +1390,35 @@ window.addEventListener("error", e => {
         </div>` : ""}
         <button class="btn" id="${prefix}Add">Add</button>
       </div>
-      ${sale ? "" : '<p class="note" style="margin:4px 0">Enter the price before GST. Put the tag number and both prices on the tag, with the full price clearly visible.</p>'}
+      ${sale ? "" : '<p class="note" style="margin:4px 0">For plants and books, enter the final price including GST. Select Books for a book. Enter other prices before GST. Show the full price clearly on every tag.</p>'}
     </details>` : ""}`;
+  }
+
+  function finalPriceEntry(prefix){
+    return !document.getElementById(prefix+'PlantFields').hidden || document.getElementById(prefix+'Category')?.value==='books' ||
+      (prefix==='c' && document.getElementById('cBook')?.checked && !document.getElementById('cKeep').checked &&
+        document.getElementById('cPlantFields').hidden);
   }
 
   function mountEntry(prefix){
     const field = suffix => document.getElementById(prefix + suffix);
-    wirePricePreview(field('Price'),field('PricePreview'));
-    window.GSPlantPicker?.mount(field('PlantPicker'), prefix, () => S.items, tagPrice);
+    if (!field('Price')) return;
+    const refresh = wirePricePreview(field('Price'),field('PricePreview'),undefined,()=>finalPriceEntry(prefix));
+    function updateBasis(){
+      if (prefix==='c') {
+        const hide=field('Keep').checked || !field('PlantFields').hidden;
+        field('BookOption').hidden=hide;
+        if(hide)field('Book').checked=false;
+      }
+      const inclusive=finalPriceEntry(prefix);
+      field('PriceLabel').textContent=inclusive?'$ incl GST':'$ ex GST';
+      field('Price').setAttribute('aria-label',inclusive?'Price including GST':'Price excluding GST');
+      refresh();
+    }
+    field('Entry').addEventListener('listingchange',updateBasis);
+    field('Book')?.addEventListener('change',updateBasis);
+    window.GSPlantPicker?.mount(field('PlantPicker'), prefix, () => S.items);
+    updateBasis();
   }
 
   function newItemEntry(prefix){
@@ -1390,7 +1426,7 @@ window.addEventListener("error", e => {
     if (plant) return plant;
     const name = document.getElementById(prefix+"Name").value.trim();
     const category = document.getElementById(prefix+"Category")?.value;
-    const price = retailFromTag(document.getElementById(prefix+"Price").value);
+    const price = retailFromTag(document.getElementById(prefix+"Price").value,undefined,finalPriceEntry(prefix));
     if (category) {
       if (!S.canWrite || !S.db?.createShopItem || document.getElementById(prefix+"Category").disabled
         || !["objects","books","tools"].includes(category)
@@ -1455,7 +1491,7 @@ window.addEventListener("error", e => {
       ${customerHistory(d.name)}
       ${catalogueTools('c', S.scan||"", 'Name or tag', 'Find an item for this sale', true, !S.items.length || noMatch)}
       ${d.lines.length ? `<div class="basket">
-        ${d.lines.map((l,idx) => `<div class="line"><span class="name">${saleLineThumbnail(l)}<span>${esc(l.name)}<small class="unit-note">${money(tagPrice(l.price))} ex GST each</small></span></span>
+        ${d.lines.map((l,idx) => `<div class="line"><span class="name">${saleLineThumbnail(l)}<span>${esc(l.name)}<small class="unit-note">${unitForSale(l)}</small></span></span>
           <button class="qtybtn" data-dec="${idx}" aria-label="One less">−</button><span class="qtyn">${l.qty}</span>
           <button class="qtybtn" data-inc="${idx}" aria-label="One more">+</button>
           <span class="amt">${money(l.price*l.qty)}<small class="unit-note">incl GST</small></span></div>`).join("")}
@@ -1472,7 +1508,7 @@ window.addEventListener("error", e => {
           const left = h === null ? "" : `<span class="left ${isLow(i)?"low":""}">${h - q} left${h - q <= 0 ? " — out of stock" : ""}</span>`;
           return `<button class="item ${q?"in":""}" data-id="${esc(i.id)}">${stockThumbnail(i)}
             <span class="item-copy"><b>${esc(i.name)}</b>${i.sku?`<span class="sku">${esc(i.sku)}</span>`:""}${left}
-              <span class="price-row"><span class="price">${unitTag(i.price)}</span>${q?`<span class="qty">×${q}</span>`:""}</span>
+              <span class="price-row"><span class="price">${unitTag(i)}</span>${q?`<span class="qty">×${q}</span>`:""}</span>
             </span></button>`;
         }).join("")}</div>` :
         `<div class="empty">${S.scan ? "Nothing matches that." : "No items yet. Add one above, or build the list under <b>Stock</b>."}</div>`}`;
@@ -1523,7 +1559,7 @@ window.addEventListener("error", e => {
       if (plant.scientificName && !saleAdd.isConnected) {
         toast("Check the saved plant in Stock and add it to the sale."); return;
       }
-      d.lines.push({itemId,name,price,qty:1,...(itemId ? plant : {})});
+      d.lines.push({itemId,name,price,qty:1,...(itemId ? plant : {}),finalPrice:entry.category==="books" || !!plant.scientificName});
       render();
     };
     mountEntry("c");
@@ -1541,7 +1577,7 @@ window.addEventListener("error", e => {
       <div class="summary">
         <div class="row split"><span class="who">${esc(d.name)}</span><span class="meta">${d.lines.reduce((a,l)=>a+l.qty,0)} item${d.lines.reduce((a,l)=>a+l.qty,0)===1?"":"s"}</span></div>
         ${contact ? `<div class="meta">${esc(contact)}</div>` : ""}
-        ${d.lines.map(l => `<div class="meta payment-item">${saleLineThumbnail(l)}<span>${esc(l.name)}${l.qty>1?" ×"+l.qty:""} · ${money(tagPrice(l.price))} ex GST each</span></div>`).join("")}
+        ${d.lines.map(l => `<div class="meta payment-item">${saleLineThumbnail(l)}<span>${esc(l.name)}${l.qty>1?" ×"+l.qty:""} · ${money(l.price*l.qty)} incl GST</span></div>`).join("")}
         ${checkoutTotals(t)}
       </div>
       <div class="pay">
@@ -1690,7 +1726,7 @@ window.addEventListener("error", e => {
     const row = (left, right) => left + " ".repeat(Math.max(1, W - left.length - right.length)) + right;
     const lines = (s.lines || []).map(l =>
       row(l.name + (l.qty > 1 ? "  x" + l.qty : ""), money(l.price * l.qty)) +
-      "\n  " + money(tagPrice(l.price)) + " ex GST each");
+      "\n  " + money(l.price) + " incl GST each");
     const studio = STUDIOS.find(x => x.id === s.studio) || {};
     return [
       `Hello ${String(s.customerName || "").split(" ")[0]},`,
@@ -2341,7 +2377,7 @@ window.addEventListener("error", e => {
           S.editItem = ref.id;
           render();
         }
-        toast(`Tag ${num} · ${money(price)} incl GST · ${money(tagPrice(price))} ex GST`);
+        toast(`Tag ${num} · ${money(price)} incl GST` + (entry.category==='books' || entry.plant.scientificName?'':` · ${money(tagPrice(price))} ex GST`));
       } catch(e){ toast("Couldn't add that."); }
     };
     mountEntry("n");
@@ -2369,7 +2405,7 @@ window.addEventListener("error", e => {
         <span class="c-no">${i.sku ? esc(i.sku) : "—"}</span>
         <button class="c-name" data-open="${esc(i.id)}">${stockThumbnail(i)}<span>${esc(i.name)}</span></button>
         <span class="meta">
-          <span class="c-price">${unitTag(i.price)}</span>
+          <span class="c-price">${unitTag(i)}</span>
           <span class="c-on">${h === null ? "—" : h}<small class="unit"> ${h === null ? "not counted" : "on hand"}</small></span>
         </span>
         <span class="c-act">${S.canWrite ? `
@@ -2382,12 +2418,13 @@ window.addEventListener("error", e => {
 
   function itemEditor(i){
     const h = onHand(i);
+    const inclusive=finalPriceItem(i);
     return `
       <div class="item-edit" data-edit="${esc(i.id)}" data-count-baseline="${h === null ? "" : h}">
         <div class="edit-grid">
           <label class="field" style="margin:0"><span>Name</span><input class="small" data-f="name" value="${esc(i.name)}"></label>
           <label class="field" style="margin:0"><span>Tag no.</span><input class="small" data-f="sku" inputmode="numeric" value="${esc(i.sku||"")}"></label>
-          <div><label class="field" style="margin:0"><span>Price $ ex GST</span><input class="small" data-f="price" id="editPrice" aria-describedby="editPricePreview" inputmode="decimal" autocomplete="off" value="${esc(tagPrice(i.price))}"></label>
+          <div><label class="field" style="margin:0"><span>Price $ ${inclusive?"incl":"ex"} GST</span><input class="small" data-f="price" id="editPrice" aria-describedby="editPricePreview" inputmode="decimal" autocomplete="off" value="${esc(inclusive?i.price:tagPrice(i.price))}"></label>
           <output id="editPricePreview" class="price-preview" data-price-preview for="editPrice" aria-live="polite"></output></div>
           <label class="field" style="margin:0"><span>Warn at</span><input class="small" data-f="lowAt" inputmode="numeric" value="${esc(i.lowAt ?? 0)}"></label>
           <label class="field" style="margin:0"><span>On hand</span><input class="small" data-f="onHand" inputmode="decimal" value="${h === null ? "" : h}" placeholder="not counted"></label>
@@ -2410,7 +2447,8 @@ window.addEventListener("error", e => {
     const id = panel.dataset.edit;
     const val = f => (panel.querySelector(`[data-f="${f}"]`) || {}).value;
     const item = S.items.find(row => row.id === id);
-    wirePricePreview(panel.querySelector('[data-f="price"]'),panel.querySelector('[data-price-preview]'),item?.price);
+    const inclusive=finalPriceItem(item);
+    wirePricePreview(panel.querySelector('[data-f="price"]'),panel.querySelector('[data-price-preview]'),item?.price,()=>inclusive);
     if (item && !item.archived && S.canWrite && window.GSProductPhotos) {
       const host = panel.querySelector(item.scientificName ? '[data-plant-photo]' : '[data-product-photo]');
       window.GSProductPhotos.mount(host, { item, canWrite:S.canWrite, db:S.db });
@@ -2419,14 +2457,19 @@ window.addEventListener("error", e => {
     panel.querySelector("[data-save]").onclick = async () => {
       const name = String(val("name") || "").trim();
       if (!name) { toast("Item needs a name."); return; }
-      const price = retailFromTag(val("price"), item?.price);
-      if (!(price >= 0)) { toast("Enter a price with up to two decimal places."); return; }
+      const price = retailFromTag(val("price"), item?.price,inclusive);
+      if (!(price >= 0) || (item?.shopCategory==="books" && !price)) { toast(item?.shopCategory==="books"?"Enter the final book price above zero.":"Enter a price with up to two decimal places."); return; }
+      const current=S.items.find(row=>row.id===id);
+      if(!current || current.shopCategory!==item?.shopCategory || current.price!==item?.price){
+        toast("Price or category changed. Reopen the item before saving.");return;
+      }
       const plantSize = item?.plantSize;
       if (item && item.scientificName && (!(price > 0) || !plantSize)) { toast("Give this plant a pot size and a price above zero."); return; }
       const lowAt = parseFloat(String(val("lowAt")).replace(/[^0-9.]/g,"")) || 0;
 
-      let sku = cleanSku(val("sku"));
-      if (sku) {
+      const enteredTag=String(val("sku")||"").trim();
+      let sku = enteredTag===String(item.sku||"") ? enteredTag : cleanSku(enteredTag);
+      if (sku && sku!==item.sku) {
         if (S.items.some(x => x.id !== id && parseInt(x.sku,10) === parseInt(sku,10))) { toast("That number is already used."); return; }
         sku = String(parseInt(sku,10)).padStart(3,"0");
       }

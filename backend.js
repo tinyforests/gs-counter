@@ -46,7 +46,19 @@
   };
   const NUMERIC = new Set(["price","total","qty","before","after","netUnits","lowAt","itemCount","changed","createdAt","at","quantity","totalCents"]);
 
-  function toDoc(table, row){
+  // The listing is read-only metadata, deliberately outside MAPS so it can
+  // never become a column on an items insert or update. The unique item_id
+  // usually embeds as an object, but also accept a to-many representation.
+  function itemCategory(row, previousBooks){
+    const relation = row.store_products;
+    if (row.scientific_name || relation === null || (Array.isArray(relation) && !relation.length)) return;
+    const listing = Array.isArray(relation) ? (relation.length === 1 ? relation[0] : null) : relation;
+    if (listing?.item_id === row.id && ["books","objects","tools"].includes(listing?.category)) return listing.category;
+    // Missing or malformed embed, distinct from a verified unlisted item.
+    // Never change a known book's price entry mode on an incomplete read.
+    return previousBooks?.has(row.id) ? "books" : "unknown";
+  }
+  function toDoc(table, row, previousBooks){
     const m = MAPS[table], doc = { id: table === "daily_history" ? row.day : row.id };
     for (const k in m) {
       let v = row[m[k]];
@@ -54,7 +66,11 @@
       if (NUMERIC.has(k)) v = Number(v);
       doc[k] = v;
     }
-    if (table === "items" && !doc.stock) doc.stock = {};
+    if (table === "items") {
+      if (!doc.stock) doc.stock = {};
+      const category = itemCategory(row, previousBooks);
+      if (category) doc.shopCategory = category;
+    }
     return doc;
   }
   function toRow(table, doc){
@@ -118,7 +134,9 @@
     // so their tag numbers cannot be reused. Only publish a complete snapshot.
     const rows = [], pageSize = 500;
     for (let start = 0; ; start += pageSize) {
-      const page = await QUERY.items(sb.from("items").select("*")).range(start, start + pageSize - 1);
+      // Left embed on every page, including unpublished listings and items
+      // without a listing. Neither prices nor categories depend on photos.
+      const page = await QUERY.items(sb.from("items").select("*,store_products(item_id,category)")).range(start, start + pageSize - 1);
       if (page.error || !Array.isArray(page.data)) return { data: null, error: page.error || new Error("Invalid item response") };
       rows.push(...page.data);
       if (page.data.length < pageSize) return { data: rows, error: null };
@@ -146,7 +164,8 @@
       }
       return false;
     }
-    cache[table] = data.map(r => toDoc(table, r));
+    const previousBooks = table === "items" ? new Set(cache.items.filter(i => i.shopCategory === "books").map(i => i.id)) : null;
+    cache[table] = data.map(r => toDoc(table, r, previousBooks));
     subs[table].forEach(s => s.cb(snapshot(table)));
     return true;
   }

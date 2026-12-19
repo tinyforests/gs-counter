@@ -24,8 +24,8 @@ export function buildSeedSql(catalogue) {
   if (plants.length !== 340 || new Set(plants.map(p => p.scientificName.toLowerCase())).size !== 340)
     throw new Error('Expected all 340 distinct production FMEG taxa.');
   if (!catalogue.pricesIncludeGst || formats.length !== 2 ||
-      formats.find(f => f.id === 'tubestock')?.price !== 4.4 || formats.find(f => f.id === '14cm')?.price !== 22)
-    throw new Error('Expected confirmed GST-inclusive prices: tubestock $4.40, 14cm $22.');
+      formats.find(f => f.id === 'tubestock')?.price !== 4 || formats.find(f => f.id === '14cm')?.price !== 20)
+    throw new Error('Expected GST-inclusive prices of $4 for tubestock and $20 for a 14 cm pot.');
   const variants = plants.flatMap(p => formats.map(f => ({
     id: variantId(p.scientificName, f.id), scientificName: p.scientificName, size: f.id, price: f.price,
     name: p.scientificName + (p.commonNames.length ? ' — ' + p.commonNames[0] : '') + ' · ' + f.label,

@@ -61,9 +61,23 @@ Read [ARCHITECTURE.md](ARCHITECTURE.md) before changing the data mapping or stoc
 
 ## Tag prices and checkout
 
-Stewards enter the price before GST in Stock and New sale. Check the full
-price shown below the field before saving. For example, $80 becomes $88
-including $8 GST. Use the total including GST when taking payment.
+In **Stock** and **New sale**, choose the item type before entering a price.
+Check the price label and the full amount shown below the field.
+
+| Item | What to enter | What the customer pays |
+| --- | --- | --- |
+| Book | Choose **Books** and enter the final price including GST | A $30 book costs $30 |
+| Plant | Choose **Add a new plant** and enter the final price including GST | $4 for tubestock or $20 for a 14 cm pot at the standard price |
+| Object, tool or general **Counter only** item | Enter the price before GST | An $80 item costs $88 including $8 GST |
+
+For a book sold once without saving a listing, select **One-off book** in
+**New sale**. To save and publish it, tick **Save it to the item list too**
+and choose **Books** instead. When editing an existing item, Counter uses
+the linked shop category or plant details to label the price field.
+
+Show the full price including GST on the studio tag. If you also give the
+price before GST, make the full price at least as prominent. Take the
+**Total incl GST** at checkout.
 
 The catalogue, sale lines and reservations keep their GST-inclusive values.
 Counter calculates the GST component once on the final sale amount, rounded
@@ -72,16 +86,15 @@ unit prices. Editing a name or count preserves the original retail price.
 
 ## Plants of Place species in Counter
 
-The sale screen's **Something not on the list** and Stock's **Add a new item**
-include a searchable Plants of Place picker with all 340 production FMEG taxa.
+Choose **Add a new plant** in **New sale** or **Stock** to search the
+Plants of Place picker with all 340 production FMEG taxa.
 Scientific qualifiers and subspecies are preserved. The ecological list does
 not assert that a plant is on hand.
 
-Tyson confirmed these prices on 9 December 2026: **tubestock $4 + GST ($4.40)**
-and **14 cm pots $20 + GST ($22)**. Choosing a format fills its price before
-GST and shows the full retail price. Staff can adjust the price before saving.
-14 cm plants are for Auburn collection only; tubestock can be posted at the
-confirmed flat postage rate of **$13.95 including GST per order**. All 340 taxa may be
+Choosing a format fills in the standard price including GST. **Tubestock is
+$4** and **a 14 cm pot is $20**. Staff can adjust the final price before
+saving. The 14 cm pots are for Auburn collection only. Tubestock can be
+posted at **$13.95 including GST per order**. All 340 taxa may be
 preordered online. Counter continues to record the in-studio payment method
 separately. It does not charge online payments or calculate postage.
 
