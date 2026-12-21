@@ -136,14 +136,14 @@ function selectSize(prefix,size) { const el=d.getElementById(prefix+'Size');el.v
   assert.equal(new Set(W.GS_PLANT_SPECIES.plants.map(p=>p.scientificName)).size,340);
   assert.equal(W.GS_PLANT_SPECIES.pricesIncludeGst,true);
   assert.equal(W.GS_PLANT_SPECIES.formats[0].postage,13.95);
-  assert.match(q('#nSize').textContent,/\$4(?:\.00)?\s+incl GST/);
-  assert.match(q('#nPlantPicker').textContent,/\$20(?:\.00)?\s+incl GST/);
+  assert.match(q('#nSize').textContent,/\$4\.40\s+incl GST/);
+  assert.match(q('#nPlantPicker').textContent,/\$22(?:\.00)?\s+incl GST/);
   const scientificName='Arthropodium strictum';
   selectPlant('n',scientificName);
   d.getElementById('nAdd').click(); await wait(20);
   assert.equal(T.items.length,0,'Selecting a species never creates a free item');
-  selectSize('n','14cm'); assert.equal(Number(q('#nPrice').value),20);
-  assert.match(q('#nPricePreview').textContent,/\$20\b.*\$1\.82 GST/);
+  selectSize('n','14cm'); assert.equal(Number(q('#nPrice').value),22);
+  assert.match(q('#nPricePreview').textContent,/\$22\b.*\$2 GST/);
   if (process.env.COUNTER_PREVIEW) {
     d.querySelectorAll('input').forEach(input => input.setAttribute('value', input.value));
     d.querySelectorAll('option').forEach(option => option.toggleAttribute('selected', option.selected));
@@ -159,14 +159,14 @@ function selectSize(prefix,size) { const el=d.getElementById(prefix+'Size');el.v
   assert.equal(T.items.length,1);
   const item=T.items[0];
   assert.equal(item.scientific_name,scientificName); assert.equal(item.plant_size,'14cm');
-  assert.equal(item.price,20); assert.equal(item.stock,undefined,'No stock is invented');
+  assert.equal(item.price,22); assert.equal(item.stock,undefined,'No stock is invented');
   selectPlant('n',scientificName); selectSize('n','14cm'); d.getElementById('nPrice').value='99';
   d.getElementById('nAdd').click(); await wait(60);
-  assert.equal(T.items.length,1); assert.equal(item.price,20,'Duplicate keeps existing price');
+  assert.equal(T.items.length,1); assert.equal(item.price,22,'Duplicate keeps existing price');
   const editor=d.querySelector('.item-edit'); assert.ok(editor);
-  assert.equal(Number(editor.querySelector('[data-f="price"]').value),20);
+  assert.equal(Number(editor.querySelector('[data-f="price"]').value),22);
   editor.querySelector('[data-f="price"]').value='0'; editor.querySelector('[data-save]').click(); await wait(20);
-  assert.equal(item.price,20,'Mapped plants cannot be repriced free in editor');
+  assert.equal(item.price,22,'Mapped plants cannot be repriced free in editor');
   editor.querySelector('[data-f="price"]').value='19.5'; editor.querySelector('[data-save]').click(); await wait(60);
   assert.equal(item.price,19.50,'A $19.50 plant price saves as $19.50 including GST');
   d.querySelector('[data-view="sale"]').click(); await wait(30);
@@ -177,16 +177,16 @@ function selectSize(prefix,size) { const el=d.getElementById(prefix+'Size');el.v
   d.getElementById('cAdd').click();await wait(30);
   assert.equal(T.items.length,1);assert.match(d.querySelector('.basket').textContent,/\$19\.50/,'Sale preserves the custom saved price');
   const qualified='Arthropodium strictum s.l.';
-  selectPlant('c',qualified);selectSize('c','tubestock');assert.equal(Number(q('#cPrice').value),4);
-  assert.match(q('#cPricePreview').textContent,/\$4\b.*\$0\.36 GST/);
+  selectPlant('c',qualified);selectSize('c','tubestock');assert.equal(Number(q('#cPrice').value),4.40);
+  assert.match(q('#cPricePreview').textContent,/\$4\.40\b.*\$0\.40 GST/);
   d.getElementById('cAdd').click();await wait(80);
   assert.equal(T.items.length,2);assert.equal(T.items[1].scientific_name,qualified);
-  assert.match(q('.basket').textContent,/Subtotal ex GST\s*\$21\.36/);
-  assert.match(q('.basket').textContent,/GST \(10%\)\s*\$2\.14/);
-  assert.match(q('.basket').textContent,/Total incl GST\s*\$23\.50/);
+  assert.match(q('.basket').textContent,/Subtotal ex GST\s*\$21\.73/);
+  assert.match(q('.basket').textContent,/GST \(10%\)\s*\$2\.17/);
+  assert.match(q('.basket').textContent,/Total incl GST\s*\$23\.90/);
   d.getElementById('next').click();await wait(20);d.querySelector('[data-m="cash"]').click();await wait(20);d.getElementById('finish').click();await wait(80);
-  assert.equal(T.sales.length,1);assert.equal(T.sales[0].total,23.50,'Sale sums saved GST-inclusive prices without adding GST again');
-  assert.deepEqual(T.sales[0].lines.map(l=>[l.scientificName,l.plantSize,l.price]),[[scientificName,'14cm',19.50],[qualified,'tubestock',4]]);
+  assert.equal(T.sales.length,1);assert.equal(T.sales[0].total,23.90,'Sale sums saved GST-inclusive prices without adding GST again');
+  assert.deepEqual(T.sales[0].lines.map(l=>[l.scientificName,l.plantSize,l.price]),[[scientificName,'14cm',19.50],[qualified,'tubestock',4.40]]);
   assert.equal(T.items[0].stock,undefined,'Untracked stock remains untracked');assert.equal(T.items[1].stock,undefined);
   // Opening the separate plant form never promotes an existing item draft.
   d.querySelector('[data-view="stock"]').click();
@@ -262,7 +262,7 @@ function selectSize(prefix,size) { const el=d.getElementById(prefix+'Size');el.v
   assert.equal(q('#cBotanical').value,'Acacia × Test');
   q('#cAdd').click();await wait(40);
   assert.equal(T.items.length,6);assert.equal(T.items[5].scientific_name,'Acacia × Test');
-  assert.equal(T.items[5].plant_size,'tubestock');assert.equal(T.items[5].price,4);
+  assert.equal(T.items[5].plant_size,'tubestock');assert.equal(T.items[5].price,4.40);
   q('#cNewPlant').click();q('#cBotanical').value='Hakea example';selectSize('c','14cm');
   q('#cKeep').click();assert.match(q('#cPlantPicker').textContent,/only in the sale/);
   q('#cAdd').click();await wait(20);assert.equal(T.items.length,6);
@@ -270,8 +270,8 @@ function selectSize(prefix,size) { const el=d.getElementById(prefix+'Size');el.v
   assert.equal(T.sales[1].lines[0].scientificName,'Acacia × Test');
   assert.equal(T.sales[1].lines[1].scientificName,undefined);
   assert.equal(T.sales[1].lines[1].itemId,null);
-  assert.equal(T.sales[1].lines[1].price,20,'A sale-only 14 cm plant also includes GST exactly once');
-  assert.equal(T.sales[1].total,24);
+  assert.equal(T.sales[1].lines[1].price,22,'A sale-only 14 cm plant also includes GST exactly once');
+  assert.equal(T.sales[1].total,26.40);
 
   // Exercise the real category picker and backend adapter up to the mock RPC.
   const originalRpc=sbClient.rpc, publications=[];

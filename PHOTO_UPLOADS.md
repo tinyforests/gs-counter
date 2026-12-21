@@ -42,8 +42,8 @@ choices. For a book sold without saving a listing, tick **One-off book** and
 enter the final price including GST.
 
 Use **Add a new plant** for plant sales and Plants of Place listings. Select
-the pot size and check the final price. The defaults of $4 for tubestock
-and $20 for a 14 cm pot already include GST.
+the pot size and check the final price. The defaults of $4.40 for tubestock
+and $22 for a 14 cm pot already include GST.
 
 ## Object and tool photos
 

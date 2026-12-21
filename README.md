@@ -67,7 +67,7 @@ Check the price label and the full amount shown below the field.
 | Item | What to enter | What the customer pays |
 | --- | --- | --- |
 | Book | Choose **Books** and enter the final price including GST | A $30 book costs $30 |
-| Plant | Choose **Add a new plant** and enter the final price including GST | $4 for tubestock or $20 for a 14 cm pot at the standard price |
+| Plant | Choose **Add a new plant** and enter the final price including GST | $4.40 for tubestock or $22 for a 14 cm pot at the standard price |
 | Object, tool or general **Counter only** item | Enter the price before GST | An $80 item costs $88 including $8 GST |
 
 For a book sold once without saving a listing, select **One-off book** in
@@ -92,7 +92,7 @@ Scientific qualifiers and subspecies are preserved. The ecological list does
 not assert that a plant is on hand.
 
 Choosing a format fills in the standard price including GST. **Tubestock is
-$4** and **a 14 cm pot is $20**. Staff can adjust the final price before
+$4.40** and **a 14 cm pot is $22**. Staff can adjust the final price before
 saving. The 14 cm pots are for Auburn collection only. Tubestock can be
 posted at **$13.95 including GST per order**. All 340 taxa may be
 preordered online. Counter continues to record the in-studio payment method

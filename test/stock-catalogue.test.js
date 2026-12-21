@@ -163,8 +163,8 @@ function filter(value) {
     search('Kangaroo Grass');
     assert.equal(stockRows().length, 2, 'A common-name query finds both formats through the real species catalogue');
     const prices = stockRows().map(row => row.querySelector('.c-price').textContent.replace(/\s+/g, ' ')).sort();
-    assert.match(prices[0], /\$20 incl GST/, '14 cm plants show the full price');
-    assert.match(prices[1], /\$4 incl GST/, 'Tubestock shows the full price');
+    assert.match(prices[0], /\$22 incl GST/, '14 cm plants show the full price');
+    assert.match(prices[1], /\$4\.40 incl GST/, 'Tubestock shows the full price');
     stockRows().forEach(row => assert.match(row.querySelector('.c-name').textContent, /Themeda triandra/));
     search('Themeda triandra'); assert.equal(stockRows().length, 2);
     search('Tubestock'); assert.equal(stockRows().length, 340, 'Format search retains every species');
