@@ -36,10 +36,12 @@
     visits: { at:"at_ms", day:"day", studio:"studio", stewardEmail:"steward_email" },
     notes:  { at:"at_ms", day:"day", studio:"studio", body:"body", kind:"kind", done:"done", stewardEmail:"steward_email" },
     plant_online_orders: { scientificName:"scientific_name", plantSize:"plant_size", quantity:"quantity",
+      stripeLivemode:"stripe_livemode",
       fulfilment:"fulfilment", pickupStudio:"pickup_studio", totalCents:"total_cents", status:"status",
       customerName:"customer_name", customerEmail:"customer_email", customerPhone:"customer_phone",
       shippingDetails:"shipping_details", paidAt:"paid_at", stripePaymentIntent:"stripe_payment_intent" },
     plant_cart_orders: { lineItems:"line_items",
+      stripeLivemode:"stripe_livemode",
       fulfilment:"fulfilment", pickupStudio:"pickup_studio", totalCents:"total_cents", status:"status",
       customerName:"customer_name", customerEmail:"customer_email", customerPhone:"customer_phone",
       shippingDetails:"shipping_details", paidAt:"paid_at", stripePaymentIntent:"stripe_payment_intent" },
@@ -653,7 +655,49 @@
       // An API row cap may be lower than 500. Only an empty page ends the query.
     }
   }
+  // These RPCs return delivery state, never message bodies or recipients.
+  // The server resolves the customer and checks the paid order again.
+  function canManagePlantMail(){
+    return !!steward?.id && ["admin","steward"].includes(steward.role);
+  }
+  const plantMailIdentity = (type,id) => ["single","cart"].includes(type) && typeof id==="string" && photoUuid.test(id);
+  function plantMailRow(row){
+    const valid = entry => entry===null || (
+      entry?.state==="sent"
+        ? typeof entry.sent_at==="string" && Number.isFinite(Date.parse(entry.sent_at))
+        : ["pending","leased","review"].includes(entry?.state) && entry.sent_at===null
+    );
+    if(!plantMailIdentity(row?.order_type,row?.order_id) || typeof row.can_notify!=="boolean" ||
+        !valid(row.thanks) || !valid(row.ready)) throw new Error("Unverified plant email status");
+    return row;
+  }
+  async function plantMailStatus(){
+    if(!canManagePlantMail()) throw new Error("Sign in to check plant email status");
+    const rows=await atomicRpc("plant_mail_status",{},[]);
+    if(!Array.isArray(rows)) throw new Error("Plant email status unavailable");
+    const seen=new Set();
+    return rows.map(value=>{
+      const row=plantMailRow(value);
+      const key=row.order_type+":"+row.order_id;
+      if(seen.has(key)) throw new Error("Ambiguous plant email status");
+      seen.add(key);
+      return row;
+    });
+  }
+  async function notifyPlantReady(type,id){
+    if(!canManagePlantMail() || !plantMailIdentity(type,id)) throw new Error("Check the plant order");
+    // Do not retry a send on an uncertain reply. Read the queue instead.
+    const request=sb.rpc("plant_notify_ready",{p_order_type:type,p_order_id:id});
+    const result=await (typeof request.retry==="function" ? request.retry(false) : request);
+    if(result?.error || (result?.status!=null && !(result.status>=200 && result.status<300)))
+      throw new Error("Plant email not confirmed");
+    const row=plantMailRow(result?.data);
+    if(row.order_type!==type || row.order_id!==id || !row.ready)
+      throw new Error("Plant email not confirmed");
+    return row;
+  }
   const db = {
+    canManagePlantMail, plantMailStatus, notifyPlantReady,
     collection,
     async setNoteDone(id, done){
       const before = cache.notes.find(n => n.id === id);

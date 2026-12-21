@@ -148,11 +148,28 @@ idempotency, legacy preservation, duplicate/archive handling and rollback guards
 The Stock screen's **Paid plant preorders** section reads the latest 100 paid
 `plant_online_orders` and `plant_cart_orders` records from the companion Plants of Place backend.
 It shows plant, size, quantity, the final payment total including GST, customer contact, and delivery or
-Auburn collection details. Press **Refresh preorders** to fetch newer records;
-the table is not subscribed to Realtime. This is a record view, not an
-outstanding-fulfilment tracker; no completed/collected status is written here.
-The companion migration must grant SELECT only to authenticated allowlisted
-stewards. No public access or client writes are needed.
+Auburn collection details. Press **Refresh preorders** to fetch newer records.
+
+### Email a customer when plants are ready
+
+1. Open **Home → Open plant preorders** or **Stock → Paid plant preorders**.
+2. Check that every plant in the collection order is ready at Auburn. The
+   automatic thank-you for new payments already asks customers to wait.
+3. Choose **Send collection notice**, check the name, email and order, then
+   choose **Send collection email**. Cancel if any detail needs checking.
+4. Counter shows the email status and checks it for one minute. Use **Refresh
+   preorders** to check again. If a message needs review, ask the studio
+   to check Sent mail and the delivery record before contacting the customer.
+
+The email tells the customer the whole order is ready to collect at
+140 Auburn Road, Hawthorn. Each order can receive one collection notice.
+Older paid pickup orders are eligible even if their thank-you was sent by
+hand. Postal orders only get the automatic thank-you. A notice leaves the
+order, collection status and stock unchanged.
+
+The companion mail migration exposes delivery state and a collection request
+to signed-in stewards. The server retrieves the recipient from the paid
+order. Counter has no direct write access to preorders or the mail queue.
 
 Online plant preorder records remain separate from Counter sales and stock.
 The staged atomic stock coordinator replaces cached absolute writes before the

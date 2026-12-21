@@ -292,6 +292,19 @@ details.custom>summary::before{content:"+ ";}
 .item .left.low{color:var(--danger)}
 .mv{padding:11px 0;border-bottom:1px solid var(--line);font-size:15px}
 .mv .t{font-family:var(--mono);font-size:12px;color:var(--ink-soft)}
+#onlinePlantOrders{background:var(--panel);border-left-color:var(--signal);overflow-wrap:anywhere}
+#onlinePlantOrders summary{cursor:pointer;min-height:44px;padding-block:10px;font-weight:600}
+#onlinePlantOrders .mv{padding-block:18px}
+#onlinePlantOrders .mv:last-child{border-bottom:0}
+#onlinePlantOrders .t{margin-top:6px}
+#onlinePlantOrders .btn{max-width:100%;min-height:48px;padding:10px 16px;font-size:16px;line-height:1.3}
+#onlinePlantOrders .notify-ready{background:var(--signal);color:#11190c;font-weight:600;margin-top:10px}
+#onlinePlantOrders .mail-confirm{background:var(--bg);padding:14px;margin-top:12px}
+#onlinePlantOrders .mail-confirm p{margin:0 0 8px}
+#onlinePlantOrders .mail-confirm .actions{margin-top:12px}
+#onlinePlantOrders .mail-confirm .btn{margin:0;flex:auto;min-width:0}
+@media(min-width:561px){#onlinePlantOrders .mail-confirm .btn{flex:none}}
+@media(max-width:560px){#onlinePlantOrders .notify-ready{width:100%}}
 .studio-pick{display:grid;gap:10px;margin-top:10px}
 .studio-pick button{min-height:84px;text-align:left;padding:16px 18px;background:var(--panel);border:0;border-left:4px solid var(--brass);cursor:pointer}
 .studio-pick button b{font-family:var(--display);font-weight:400;font-size:26px;display:block;line-height:1.1}
@@ -412,7 +425,7 @@ label.field span,.stats span{font-family:var(--mono);font-size:11px;text-transfo
 </style>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
 <script src="config.js"></script>
-<script src="backend.js?v=5f97eb25b234"></script>
+<script src="backend.js?v=4af6fec84c55"></script>
 <script src="plant-species.js?v=237cf680a38d"></script>
 <script src="plant-picker.js?v=bf5252e1931c"></script>
 <script src="product-photos.js?v=c41f1673bba4"></script>
@@ -836,7 +849,7 @@ window.addEventListener("error", e => {
     }, err => { S.homeNotesError=true;if(S.view==="home")safeRender();console.warn(err); });
     for (const [table, key] of [['plant_online_orders', 'onlinePlantOrders'], ['plant_cart_orders', 'onlineCartOrders']]) {
       db.collection(table).onSnapshot(snap => {
-        S[key] = snap.docs.map(d => ({ id: d.id, ...d.data() })).filter(o => o.status === 'paid');
+        S[key] = snap.docs.map(d => ({ id: d.id, ...d.data(), orderType:table==='plant_cart_orders'?'cart':'single' })).filter(o => o.status === 'paid');
         S.onlineOrdersErrors[table] = false; S.homePlantReady[table]=true; safeRender();
       }, () => { S.onlineOrdersErrors[table] = true; safeRender(); });
     }
@@ -900,6 +913,7 @@ window.addEventListener("error", e => {
     if (b.dataset.view === "stock" && S.view !== "stock" && photoFilter(S.stockFilter)) {
       photoQueue = null; S.editItem = null;
     }
+    if (S.view === 'stock' && b.dataset.view !== 'stock') closePlantMail();
     S.view = b.dataset.view;
     if (S.view === "home") { refreshHome(); return; }
     if (S.view === "orders") { refreshStoreOrders(); return; }
@@ -2006,26 +2020,216 @@ window.addEventListener("error", e => {
   }
   window.addEventListener('gs-product-photo-published', photoPublished);
   window.addEventListener('gs-plant-photo-published', photoPublished);
+  /* Plant preorders stay separate from stock and in-studio sales. */
+  const collectionLocation = 'Auburn studio · 140 Auburn Road, Hawthorn';
+  const plantMail = {
+    rows:new Map(), selected:null, sending:null, loading:false, error:'',
+    timer:null, polls:0, active:false
+  };
+  const plantKey = o => o.orderType+':'+o.id;
+  const plantOrders = () => [...S.onlinePlantOrders,...S.onlineCartOrders]
+    .sort((a,b)=>(Date.parse(b.paidAt)||0)-(Date.parse(a.paidAt)||0)).slice(0,100);
+  const plantMailAccess = () => S.canWrite && S.uid && S.db?.canManagePlantMail?.();
+  const plantOrdersVerified = () => ['plant_online_orders','plant_cart_orders'].every(t =>
+    S.homePlantReady[t] && !S.onlineOrdersErrors[t]);
+  function usablePlantEmail(value){
+    if(typeof value!=='string' || value.length>254 || value.includes('..') ||
+        !/^[^\s@.][^\s@]*@[^\s@]+\.[^\s@]+$/.test(value) || value.includes('.@'))return false;
+    const input=document.createElement('input');
+    input.type='email';input.value=value;
+    return input.value===value && input.validity.valid;
+  }
+  function canNotifyPlant(o, row){
+    return !!(o && plantMailAccess() && plantOrdersVerified() && !plantMail.error &&
+      o.status==='paid' && o.stripeLivemode===true && o.fulfilment==='pickup' && o.pickupStudio==='hawthorn' &&
+      row?.order_type===o.orderType && row.order_id===o.id && row.can_notify===true && row.ready===null &&
+      usablePlantEmail(o.customerEmail));
+  }
+  function plantEmailLabel(entry){
+    if(entry.state==='sent')return 'Sent '+new Date(entry.sent_at).toLocaleString('en-AU',{
+      timeZone:'Australia/Melbourne',day:'numeric',month:'short',hour:'numeric',minute:'2-digit'});
+    return {pending:'Queued',leased:'Sending',review:'Needs review. Check with Tyson before contacting the customer.'}[entry.state];
+  }
+  function plantMailHtml(o){
+    const key=plantKey(o), row=plantMail.rows.get(key);
+    if(!plantMailAccess())return '';
+    if(plantMail.error || !plantOrdersVerified())return '';
+    if(!row)return plantMail.loading ? '' : '<p class="note">Email status unavailable. Refresh preorders to check.</p>';
+    const thanks=row.thanks ? 'Thank-you email · '+plantEmailLabel(row.thanks) : 'No automatic thank-you email scheduled';
+    const status='<div class="note">'+esc(thanks)+'</div>';
+    if(row.ready)return status+'<div class="note">Collection email · '+esc(plantEmailLabel(row.ready))+'</div>';
+    if(plantMail.sending===key)return status+'<div class="note">Requesting collection email…</div>';
+    if(!canNotifyPlant(o,row))return status;
+    const selected=plantMail.selected;
+    if(selected?.key===key && selected.email===o.customerEmail && selected.name===o.customerName){
+      return status+`<div class="mail-confirm" role="group" aria-label="Confirm collection email">
+        <p><strong>Ready for collection?</strong></p>
+        <p>Email ${esc(o.customerName || 'the customer')} at <strong>${esc(o.customerEmail)}</strong> to collect from ${collectionLocation}.</p>
+        <p class="note">This only sends an email. It leaves stock and collection status unchanged.</p>
+        <div class="actions"><button type="button" class="btn ghost" data-plant-mail-action="cancel">Cancel</button>
+        <button type="button" class="btn notify-ready" data-plant-mail-action="send">Send collection email</button></div></div>`;
+    }
+    return status+`<button type="button" class="btn notify-ready" data-plant-mail-action="ask"
+      aria-label="Send collection notice to ${esc(o.customerName || o.customerEmail)}"
+      ${selected||plantMail.sending||plantMail.loading?'disabled':''}>Send collection notice</button>`;
+  }
+  function closePlantMail(){
+    clearTimeout(plantMail.timer);
+    plantMail.active=false;
+    plantMail.selected=null;
+  }
+  function schedulePlantMail(){
+    clearTimeout(plantMail.timer);
+    if(!plantMail.active || plantMail.selected || plantMail.sending || plantMail.loading ||
+        plantMail.error || plantMail.polls<=0 || !document.getElementById('onlinePlantOrders')?.open)return;
+    const queued=plantOrders().some(o=>{
+      const row=plantMail.rows.get(plantKey(o));
+      return [row?.ready,row?.thanks].some(entry=>['pending','leased'].includes(entry?.state));
+    });
+    if(queued)plantMail.timer=setTimeout(()=>{
+      if(!document.getElementById('onlinePlantOrders')?.open || plantMail.selected)return;
+      plantMail.polls--;
+      refreshPlantMail(false);
+    },10000);
+  }
+  // Only replace the email controls so status polls never erase a stock draft.
+  function paintPlantMail(focusKey,action){
+    const host=document.getElementById('onlinePlantOrders');
+    if(!host)return;
+    const current=plantOrders();
+    const selected=plantMail.selected;
+    if(selected && !current.some(o=>plantKey(o)===selected.key && o.customerName===selected.name &&
+      o.customerEmail===selected.email && canNotifyPlant(o,plantMail.rows.get(selected.key)))) plantMail.selected=null;
+    const refresh=host.querySelector('#refreshPlantOrders');
+    refresh.disabled=!!(plantMail.loading||plantMail.sending||plantMail.selected);
+    const notice=host.querySelector('#plantMailNotice');
+    notice.textContent=plantMail.error || (plantMail.loading?'Checking email status…':'');
+    const orders=new Map(current.map(o=>[plantKey(o),o]));
+    for(const el of host.querySelectorAll('[data-plant-mail]')){
+      const key=el.dataset.plantMail, order=orders.get(key);
+      const html=order ? plantMailHtml(order) : '';
+      const active=el.contains(document.activeElement) && document.activeElement.dataset.plantMailAction;
+      if(el.innerHTML!==html)el.innerHTML=html;
+      const next=key===focusKey?action:active;
+      if(next)el.querySelector('[data-plant-mail-action="'+next+'"]')?.focus({preventScroll:true});
+      if(key===focusKey && !action){
+        if(plantMail.error)notice.focus();else el.focus({preventScroll:true});
+      }
+    }
+  }
+  async function refreshPlantMail(includeOrders){
+    if(plantMail.loading || plantMail.sending || plantMail.selected || !S.db)return;
+    clearTimeout(plantMail.timer);
+    plantMail.loading=true;
+    paintPlantMail();
+    try{
+      if(includeOrders){
+        plantMail.polls=6;
+        await Promise.all(['plant_online_orders','plant_cart_orders'].map(async table=>{
+          try{await S.db.collection(table).refresh();}
+          catch(_){S.onlineOrdersErrors[table]=true;}
+        }));
+      }
+      if(!plantMailAccess())return;
+      const rows=await S.db.plantMailStatus();
+      const latest=new Map(rows.map(r=>[r.order_type+':'+r.order_id,r]));
+      for(const [key,row] of plantMail.rows){
+        if(row.ready && latest.get(key)?.ready===null)throw new Error('Inconsistent ready status');
+      }
+      plantMail.rows=latest;
+      plantMail.error='';
+    }catch(_){
+      plantMail.error='Couldn’t verify email status. Refresh preorders before notifying a customer.';
+    }finally{
+      plantMail.loading=false;
+      paintPlantMail();
+      schedulePlantMail();
+    }
+  }
+  async function plantMailAction(button){
+    const key=button.closest('[data-plant-mail]')?.dataset.plantMail;
+    if(!key || !plantMail.active || !button.isConnected || !button.closest('details')?.open || plantMail.sending || plantMail.loading)return;
+    const o=plantOrders().find(item=>plantKey(item)===key);
+    const action=button.dataset.plantMailAction;
+    if(action==='cancel'){
+      plantMail.selected=null;
+      paintPlantMail(key,'ask');
+      schedulePlantMail();
+      return;
+    }
+    if(!canNotifyPlant(o,plantMail.rows.get(key)))return;
+    if(action==='ask' && !plantMail.selected){
+      clearTimeout(plantMail.timer);
+      plantMail.selected={key,email:o.customerEmail,name:o.customerName};
+      paintPlantMail(key,'cancel');
+      return;
+    }
+    const selected=plantMail.selected;
+    if(action!=='send' || selected?.key!==key || selected.email!==o.customerEmail || selected.name!==o.customerName)return;
+    plantMail.selected=null;
+    plantMail.sending=key;
+    paintPlantMail(key);
+    try{
+      const row=await S.db.notifyPlantReady(o.orderType,o.id);
+      plantMail.rows.set(key,row);
+      plantMail.polls=6;
+    }catch(_){
+      plantMail.error='Couldn’t confirm the collection email. Refresh preorders and check its status before trying again.';
+    }finally{
+      plantMail.sending=null;
+      paintPlantMail(key);
+      schedulePlantMail();
+    }
+  }
+  function mountPlantOrders(focusKey,focusAction){
+    const host=document.getElementById('onlinePlantOrders');
+    if(!host){closePlantMail();return;}
+    host.ontoggle=()=>{
+      if(!host.isConnected)return;
+      if(!host.open){closePlantMail();return;}
+      if(plantMail.active)return;
+      plantMail.active=true;
+      plantMail.polls=6;
+      refreshPlantMail(false);
+    };
+    host.onclick=event=>{
+      const action=event.target.closest('[data-plant-mail-action]');
+      if(action)plantMailAction(action);
+    };
+    host.onkeydown=event=>{
+      if(event.key==='Escape' && plantMail.selected){
+        event.preventDefault();
+        host.querySelector('[data-plant-mail-action="cancel"]')?.click();
+      }
+    };
+    host.querySelector('#refreshPlantOrders').onclick=()=>{
+      host.open=true;
+      plantMail.active=true;
+      refreshPlantMail(true);
+    };
+    if(host.open)paintPlantMail(focusKey,focusAction);
+  }
   function onlinePlantOrdersHtml(){
-    const orders = [...S.onlinePlantOrders, ...S.onlineCartOrders]
-      .sort((a,b) => (Date.parse(b.paidAt) || 0) - (Date.parse(a.paidAt) || 0)).slice(0,100);
+    const orders = plantOrders();
     const format = id => window.GSPlantPicker ? window.GSPlantPicker.formatLabel(id) : id;
-    return `<details class="banner" id="onlinePlantOrders"><summary>Paid plant preorders${orders.length ? ' · ' + orders.length : ''}</summary>
+    return `<details class="banner" id="onlinePlantOrders" ${document.getElementById('onlinePlantOrders')?.open?'open':''}><summary>Paid plant preorders${orders.length ? ' · ' + orders.length : ''}</summary>
       <p class="note">Latest 100 paid preorder records. Payment totals include GST. These are separate from in-studio sales and on-hand stock.</p>
       <button type="button" class="btn ghost" id="refreshPlantOrders">Refresh preorders</button>
+      <div id="plantMailNotice" class="note" role="status" tabindex="-1"></div>
       ${Object.values(S.onlineOrdersErrors).some(Boolean) ? '<p class="note">Some online preorders could not load. Refresh to try again.</p>' : ''}
       ${orders.length ? orders.map(o => {
           const shipping = o.shippingDetails || {}, address = shipping.address || {};
           const delivery = o.fulfilment === 'post'
             ? [shipping.name, address.line1, address.line2, address.city, address.state, address.postal_code, address.country].filter(Boolean).join(', ')
-            : 'Auburn studio · 140 Auburn Road, Hawthorn';
+            : collectionLocation;
           const lines = Array.isArray(o.lineItems) ? o.lineItems : [{scientific_name:o.scientificName,plant_size:o.plantSize,quantity:o.quantity}];
           return `<div class="mv"><div>${lines.map(line => `<b>${esc(line.scientific_name)} · ${esc(format(line.plant_size))} × ${esc(line.quantity)}</b>`).join('<br>')}<br>
             ${esc(o.fulfilment === 'post' ? 'Post' : 'Auburn collection')} · ${money(Number(o.totalCents)/100)} paid<br>
             ${esc(o.customerName || '')}${o.customerEmail ? ' · ' + esc(o.customerEmail) : ''}${o.customerPhone ? ' · ' + esc(o.customerPhone) : ''}<br>
             ${esc(delivery || 'Delivery address to confirm in Stripe')}
             ${/^pi_[A-Za-z0-9]+$/.test(o.stripePaymentIntent || '') ? `<br><a href="https://dashboard.stripe.com/payments/${encodeURIComponent(o.stripePaymentIntent)}" target="_blank" rel="noopener">Payment in Stripe</a>` : ''}
-            </div><div class="t">${o.paidAt ? esc(new Date(o.paidAt).toLocaleString('en-AU')) : ''}<br>${esc(o.id)}</div></div>`;
+            </div><div class="t">${o.paidAt ? esc(new Date(o.paidAt).toLocaleString('en-AU')) : ''}<br>${esc(o.id)}</div>
+            <div data-plant-mail="${esc(plantKey(o))}" tabindex="-1" aria-live="polite"></div></div>`;
         }).join('') : '<p class="note">No paid plant preorders yet.</p>'}
       </details>`;
   }
@@ -2199,6 +2403,8 @@ window.addEventListener("error", e => {
 
   function renderStock(){
     if (S.stockMode === "count") return renderStocktake();
+    const focusKey=document.activeElement?.closest('[data-plant-mail]')?.dataset.plantMail;
+    const focusAction=document.activeElement?.dataset.plantMailAction;
     if (!S.canWrite && S.stockFilter === 'homepage') S.stockFilter = 'all';
 
     const plants = S.items.filter(i => i.scientificName);
@@ -2349,16 +2555,7 @@ window.addEventListener("error", e => {
     $app.querySelectorAll("[data-add]").forEach(b => b.onclick = () => receive(b.dataset.add));
     $app.querySelectorAll("[data-sub]").forEach(b => b.onclick = () => adjustOne(b.dataset.sub, -1));
     wireItemEditor();
-    const $refreshOrders = document.getElementById('refreshPlantOrders');
-    if ($refreshOrders) $refreshOrders.onclick = async () => {
-      $refreshOrders.disabled = true;
-      await Promise.all(['plant_online_orders', 'plant_cart_orders'].map(async table => {
-        try { await S.db.collection(table).refresh(); }
-        catch (e) { S.onlineOrdersErrors[table] = true; render(); }
-      }));
-      const details = document.getElementById('onlinePlantOrders'); if (details) details.open = true;
-      const button = document.getElementById('refreshPlantOrders'); if (button) button.disabled = false;
-    };
+    mountPlantOrders(focusKey,focusAction);
 
     const $add = document.getElementById("nAdd");
     if ($add) $add.onclick = async () => {
